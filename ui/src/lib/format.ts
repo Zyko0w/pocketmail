@@ -1,0 +1,137 @@
+import type { Draft, MessageView, Person, Query, Row } from './api'
+
+const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' })
+const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' })
+const old = new Intl.DateTimeFormat('fr', { day: '2-digit', month: '2-digit', year: '2-digit' })
+const full = new Intl.DateTimeFormat('fr', { dateStyle: 'full', timeStyle: 'short' })
+
+export function shortDate (secs: number, now = new Date()): string {
+  const d = new Date(secs * 1000)
+  if (d.toDateString() === now.toDateString()) return time.format(d)
+  return (d.getFullYear() === now.getFullYear() ? day : old).format(d)
+}
+export const fullDate = (secs: number): string => full.format(new Date(secs * 1000))
+
+export function size (bytes: number): string {
+  const units = ['o', 'Ko', 'Mo', 'Go']
+  let i = 0
+  while (bytes >= 1024 && i < 3) { bytes /= 1024; i++ }
+  return `${bytes.toLocaleString('fr', { maximumFractionDigits: i > 1 ? 1 : 0 })}\u00a0${units[i]}`
+}
+
+export const who = (p: Person): string => p.name || p.email || 'Expéditeur inconnu'
+export const full_address = (p: Person): string => p.name && p.name !== p.email ? `${p.name} <${p.email}>` : p.email
+
+export function initials (p: Person): string {
+  const words = who(p).replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/)
+  return ((words[0]?.[0] ?? '?') + (words[1]?.[0] ?? '')).toUpperCase()
+}
+
+export const key = (m: { account: string, folder: string, uid: number }): string => `${m.account}\n${m.folder}\n${m.uid}`
+export const ref = ({ account, folder, uid }: Row) => ({ account, folder, uid })
+
+/** « jean dupont <j@x.fr>, a@b.c » → personnes. Les virgules entre guillemets sont conservées. */
+export function parsePeople (text: string): Person[] {
+  return (text.match(/(?:"[^"]*"|[^,;"])+/g) ?? []).map((s) => s.trim()).filter(Boolean).map((s) => {
+    const m = /^(.*)<([^>]+)>$/.exec(s)
+    return m ? { name: (m[1] ?? '').trim().replace(/^"|"$/g, ''), email: (m[2] ?? '').trim() } : { name: '', email: s }
+  })
+}
+export const validEmail = (e: string): boolean => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>.]+$/.test(e)
+
+/** Recherche en une ligne : « de:zoe objet:"devis été" non:lu a:pj facture ». */
+export function parseSearch (input: string): Query {
+  const q: Query = {}
+  const words: string[] = []
+  const keys: Record<string, keyof Query> = {
+    de: 'from', from: 'from', à: 'to', a: 'to', to: 'to', objet: 'subject', sujet: 'subject', corps: 'body',
+    depuis: 'since', avant: 'before', tag: 'tag', regex: 'regex'
+  }
+  for (const m of input.matchAll(/(?:([\p{L}]+):)?(?:"([^"]*)"|(\S+))/gu)) {
+    const [whole, name, quoted, bare] = m
+    const value = quoted ?? bare ?? ''
+    const k = name?.toLowerCase()
+    if (k === 'est' && /^non-?lu/.test(value)) q.unread = true
+    else if (k === 'est' && value === 'suivi') q.flagged = true
+    else if (k === 'avec' && /^(pj|pièce)/.test(value)) q.attachments = true
+    else if (k && k in keys && value) Object.assign(q, { [keys[k] as string]: value })
+    else words.push(name ? whole.replaceAll('"', '') : value)
+  }
+  if (words.length) q.text = words.join(' ')
+  return q
+}
+
+export interface Thread { id: string, rows: Row[] }
+
+/** Regroupe les messages d'une même conversation en suivant Message-ID et References. */
+export function threads (rows: Row[]): Thread[] {
+  const parent = new Map<string, string>()
+  const find = (x: string): string => {
+    let r = x
+    while (parent.get(r) !== undefined && parent.get(r) !== r) r = parent.get(r) as string
+    while (x !== r) { const n = parent.get(x) ?? r; parent.set(x, r); x = n }
+    return r
+  }
+  const idOf = (r: Row): string => r.messageId ? `${r.account}|${r.messageId}` : key(r)
+  for (const r of rows) {
+    const id = idOf(r)
+    if (!parent.has(id)) parent.set(id, id)
+    for (const ref of r.references) {
+      const p = `${r.account}|${ref}`
+      if (!parent.has(p)) parent.set(p, p)
+      const [a, b] = [find(id), find(p)]
+      if (a !== b) parent.set(a, b)
+    }
+  }
+  const groups = new Map<string, Thread>()
+  for (const r of rows) {
+    const root = find(idOf(r))
+    const g = groups.get(root)
+    if (g) g.rows.push(r)
+    else groups.set(root, { id: key(r), rows: [r] })
+  }
+  return [...groups.values()]
+}
+
+export const escapeHtml = (s: string): string =>
+  s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
+
+export const emptyDraft = (account: string, from: string): Draft => ({
+  account, from, to: [], cc: [], bcc: [], subject: '', html: '', inReplyTo: null, references: [], forwarded: [], replied: null, draft: null
+})
+
+const prefixed = (prefix: string, subject: string): string =>
+  new RegExp(`^${prefix}\\s*:`, 'i').test(subject) ? subject : `${prefix}: ${subject}`
+
+export type ReplyMode = 'reply' | 'all' | 'forward'
+
+/** Prépare une réponse ou un transfert. `mine` : adresses du compte, exclues des destinataires. */
+export function replyDraft (m: MessageView, mode: ReplyMode, mine: string[], signature: string): Draft {
+  const own = (p: Person): boolean => mine.some((x) => x.toLowerCase() === p.email.toLowerCase())
+  const from = [...m.to, ...m.cc].find(own)?.email ?? mine[0] ?? ''
+  const d = emptyDraft(m.account, from)
+  const body = m.html ?? `<p>${escapeHtml(m.text).replaceAll('\n', '<br>')}</p>`
+  const sign = signature ? `<p>${escapeHtml(signature).replaceAll('\n', '<br>')}</p>` : ''
+  if (mode === 'forward') {
+    d.subject = prefixed('Tr', m.subject)
+    d.forwarded = m.attachments.filter((a) => !a.inline).map((a) => ({ message: ref(m), part: a.part, name: a.name, mime: a.mime }))
+    d.html = `<p><br></p>${sign}<p>---------- Message transféré ----------<br>De : ${escapeHtml(full_address(m.from))}<br>Date : ${fullDate(m.date)}<br>Objet : ${escapeHtml(m.subject)}<br>À : ${escapeHtml(m.to.map(full_address).join(', '))}</p>${body}`
+    return d
+  }
+  const reply = m.replyTo.length ? m.replyTo : [m.from]
+  // Répondre à son propre message continue la conversation avec les mêmes destinataires.
+  d.to = reply.every(own) ? m.to : reply
+  if (mode === 'all') {
+    const taken = new Set(d.to.map((p) => p.email.toLowerCase()))
+    d.cc = [...m.to, ...m.cc].filter((p) => {
+      const e = p.email.toLowerCase()
+      return !own(p) && !taken.has(e) && taken.add(e)
+    })
+  }
+  d.subject = prefixed('Re', m.subject)
+  d.inReplyTo = m.messageId || null
+  d.references = [...m.references, ...(m.messageId ? [m.messageId] : [])]
+  d.replied = ref(m)
+  d.html = `<p><br></p>${sign}<p>Le ${fullDate(m.date)}, ${escapeHtml(who(m.from))} a écrit :</p><blockquote>${body}</blockquote>`
+  return d
+}

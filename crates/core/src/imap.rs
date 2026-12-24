@@ -16,9 +16,9 @@ use tokio::{
 };
 
 use crate::{
-    Error, Result,
+    Error, Result, mime,
     model::{Account, Folder, Query, Role, Row, Source},
-    mime, tls,
+    tls,
     tls::BoxStream,
 };
 
@@ -65,7 +65,8 @@ impl Conn {
         let stream = tls::connect_imap(&account.imap).await?;
         let client = async_imap::Client::new(stream);
         let host = account.imap.host.clone();
-        let refused = |e: async_imap::error::Error| match e {
+        let refused = |e: async_imap::error::Error| {
+            match e {
             // Panne passagère du serveur : à réessayer, le mot de passe n'est pas en cause.
             async_imap::error::Error::No(m)
                 if ["unavailable", "temporar", "internal"]
@@ -82,6 +83,7 @@ impl Conn {
                 },
             },
             e => e.into(),
+        }
         };
         let mut session = timeout(OP, async {
             match cred {
@@ -102,7 +104,12 @@ impl Conn {
             gmail: c.has_str("X-GM-EXT-1"),
             uidplus: c.has_str("UIDPLUS"),
         };
-        Ok(Self { session, caps, selected: None, used: Instant::now() })
+        Ok(Self {
+            session,
+            caps,
+            selected: None,
+            used: Instant::now(),
+        })
     }
 
     pub async fn select(&mut self, folder: &str) -> Result<Mailbox> {
@@ -134,7 +141,11 @@ impl Conn {
                     let (total, unread) = counters(status);
                     counts.push((mailbox.to_string(), total, unread));
                 }
-                Response::Done { tag, status, outcome } if *tag == id => {
+                Response::Done {
+                    tag,
+                    status,
+                    outcome,
+                } if *tag == id => {
                     if *status != async_imap::imap_proto::Status::Ok {
                         let m = outcome.information.as_deref().unwrap_or("LIST refusé");
                         return Err(Error::Server(m.into()));
@@ -166,14 +177,22 @@ impl Conn {
             return Ok(vec![]);
         }
         let set = uid_set(uids);
-        Ok(timeout(OP, async { self.session.uid_fetch(set, query).await?.try_collect().await })
-            .await??)
+        Ok(timeout(OP, async {
+            self.session
+                .uid_fetch(set, query)
+                .await?
+                .try_collect()
+                .await
+        })
+        .await??)
     }
 
     pub async fn fetch_seq(&mut self, from: u32, to: u32, query: &str) -> Result<Vec<Fetch>> {
         let set = format!("{from}:{to}");
-        Ok(timeout(OP, async { self.session.fetch(set, query).await?.try_collect().await })
-            .await??)
+        Ok(timeout(OP, async {
+            self.session.fetch(set, query).await?.try_collect().await
+        })
+        .await??)
     }
 
     /// Recherche côté serveur ; UID décroissants.
@@ -187,7 +206,11 @@ impl Conn {
                     })
                     .collect();
                 return Ok::<_, Error>(
-                    self.session.uid_search(q.join(" ")).await?.into_iter().collect::<Vec<_>>(),
+                    self.session
+                        .uid_search(q.join(" "))
+                        .await?
+                        .into_iter()
+                        .collect::<Vec<_>>(),
                 );
             }
             self.search_utf8(criteria).await
@@ -202,7 +225,9 @@ impl Conn {
     async fn search_utf8(&mut self, criteria: &[Token]) -> Result<Vec<u32>> {
         let mut lines = vec!["UID SEARCH CHARSET UTF-8".to_string()];
         for t in criteria {
-            let line = lines.last_mut().ok_or_else(|| Error::invalid("recherche vide"))?;
+            let line = lines
+                .last_mut()
+                .ok_or_else(|| Error::invalid("recherche vide"))?;
             match t {
                 Token::Raw(s) => {
                     line.push(' ');
@@ -215,7 +240,10 @@ impl Conn {
             }
         }
         let mut lines = lines.into_iter();
-        let id = self.session.run_command(lines.next().unwrap_or_default()).await?;
+        let id = self
+            .session
+            .run_command(lines.next().unwrap_or_default())
+            .await?;
         let mut out = vec![];
         loop {
             let Some(resp) = self.session.read_response().await.map_err(io)? else {
@@ -227,9 +255,16 @@ impl Conn {
                     self.session.run_command_untagged(next).await?;
                 }
                 Response::MailboxData(MailboxDatum::Search(ids)) => out.extend(ids),
-                Response::Done { tag, status, outcome } if *tag == id => {
+                Response::Done {
+                    tag,
+                    status,
+                    outcome,
+                } if *tag == id => {
                     if *status != async_imap::imap_proto::Status::Ok {
-                        let m = outcome.information.as_deref().unwrap_or("recherche refusée");
+                        let m = outcome
+                            .information
+                            .as_deref()
+                            .unwrap_or("recherche refusée");
                         return Err(Error::Server(m.into()));
                     }
                     return Ok(out);
@@ -265,7 +300,11 @@ impl Conn {
         if self.caps.uidplus {
             let set = uid_set(uids);
             timeout(OP, async {
-                self.session.uid_expunge(set).await?.try_for_each(|_| async { Ok(()) }).await
+                self.session
+                    .uid_expunge(set)
+                    .await?
+                    .try_for_each(|_| async { Ok(()) })
+                    .await
             })
             .await??;
         }
@@ -276,7 +315,10 @@ impl Conn {
 }
 
 fn io(e: std::io::Error) -> Error {
-    Error::Connect { host: "le serveur".into(), reason: e.to_string() }
+    Error::Connect {
+        host: "le serveur".into(),
+        reason: e.to_string(),
+    }
 }
 
 fn counters(status: &[StatusAttribute]) -> (u32, u32) {
@@ -290,7 +332,9 @@ fn counters(status: &[StatusAttribute]) -> (u32, u32) {
 fn folder(path: &str, delimiter: Option<&str>, attrs: &[NameAttribute<'_>]) -> Folder {
     let delimiter = delimiter.unwrap_or_default().to_string();
     let has = |n: &str| {
-        attrs.iter().any(|a| matches!(a, NameAttribute::Extension(x) if x.eq_ignore_ascii_case(n)))
+        attrs
+            .iter()
+            .any(|a| matches!(a, NameAttribute::Extension(x) if x.eq_ignore_ascii_case(n)))
     };
     let role = attrs.iter().find_map(|a| match a {
         NameAttribute::All => Some(Role::All),
@@ -303,12 +347,23 @@ fn folder(path: &str, delimiter: Option<&str>, attrs: &[NameAttribute<'_>]) -> F
         _ => None,
     });
     let split = |p: &str| -> Vec<String> {
-        if delimiter.is_empty() { vec![p.into()] } else { p.split(&delimiter).map(Into::into).collect() }
+        if delimiter.is_empty() {
+            vec![p.into()]
+        } else {
+            p.split(&delimiter).map(Into::into).collect()
+        }
     };
     Folder {
         path: path.into(),
-        segments: split(path).into_iter().map(utf7_imap::decode_utf7_imap).collect(),
-        role: if path.eq_ignore_ascii_case("INBOX") { Some(Role::Inbox) } else { role },
+        segments: split(path)
+            .into_iter()
+            .map(utf7_imap::decode_utf7_imap)
+            .collect(),
+        role: if path.eq_ignore_ascii_case("INBOX") {
+            Some(Role::Inbox)
+        } else {
+            role
+        },
         selectable: !attrs.contains(&NameAttribute::NoSelect) && !has("\\NonExistent"),
         delimiter,
         unread: 0,
@@ -319,10 +374,51 @@ fn folder(path: &str, delimiter: Option<&str>, attrs: &[NameAttribute<'_>]) -> F
 /// Complète les rôles non annoncés par le serveur à partir des noms usuels.
 fn assign_roles(folders: &mut [Folder]) {
     const NAMES: &[(Role, &[&str])] = &[
-        (Role::Sent, &["sent", "sent items", "sent messages", "sent mail", "envoyés", "messages envoyés", "éléments envoyés", "objets envoyés", "courrier envoyé", "outbox"]),
-        (Role::Drafts, &["drafts", "draft", "brouillons", "brouillon"]),
-        (Role::Trash, &["trash", "deleted", "deleted items", "deleted messages", "corbeille", "éléments supprimés", "messages supprimés", "quarantaine"]),
-        (Role::Junk, &["junk", "junk e-mail", "junk email", "spam", "bulk mail", "indésirables", "courrier indésirable", "pourriel"]),
+        (
+            Role::Sent,
+            &[
+                "sent",
+                "sent items",
+                "sent messages",
+                "sent mail",
+                "envoyés",
+                "messages envoyés",
+                "éléments envoyés",
+                "objets envoyés",
+                "courrier envoyé",
+                "outbox",
+            ],
+        ),
+        (
+            Role::Drafts,
+            &["drafts", "draft", "brouillons", "brouillon"],
+        ),
+        (
+            Role::Trash,
+            &[
+                "trash",
+                "deleted",
+                "deleted items",
+                "deleted messages",
+                "corbeille",
+                "éléments supprimés",
+                "messages supprimés",
+                "quarantaine",
+            ],
+        ),
+        (
+            Role::Junk,
+            &[
+                "junk",
+                "junk e-mail",
+                "junk email",
+                "spam",
+                "bulk mail",
+                "indésirables",
+                "courrier indésirable",
+                "pourriel",
+            ],
+        ),
         (Role::Archive, &["archive", "archives"]),
     ];
     for (role, names) in NAMES {
@@ -333,7 +429,9 @@ fn assign_roles(folders: &mut [Folder]) {
             f.role.is_none()
                 && f.selectable
                 && f.segments.len() <= 2
-                && f.segments.last().is_some_and(|s| names.contains(&s.to_lowercase().as_str()))
+                && f.segments
+                    .last()
+                    .is_some_and(|s| names.contains(&s.to_lowercase().as_str()))
         });
         if let Some(f) = found {
             f.role = Some(*role);
@@ -353,7 +451,11 @@ pub fn uid_set(uids: &[u32]) -> String {
         while i + 1 < v.len() && v[i + 1] == v[i] + 1 {
             i += 1;
         }
-        out.push(if start == i { v[i].to_string() } else { format!("{}:{}", v[start], v[i]) });
+        out.push(if start == i {
+            v[i].to_string()
+        } else {
+            format!("{}:{}", v[start], v[i])
+        });
         i += 1;
     }
     out.join(",")
@@ -369,7 +471,10 @@ pub enum Token {
 fn string(v: &str) -> Token {
     let v: String = v.trim().chars().filter(|c| !c.is_control()).collect();
     if v.is_ascii() {
-        Token::Raw(format!("\"{}\"", v.replace('\\', "\\\\").replace('"', "\\\"")))
+        Token::Raw(format!(
+            "\"{}\"",
+            v.replace('\\', "\\\\").replace('"', "\\\"")
+        ))
     } else {
         Token::Literal(v)
     }
@@ -377,12 +482,19 @@ fn string(v: &str) -> Token {
 
 /// `2026-12-24` → `24-Dec-2026`.
 fn imap_date(v: &str) -> Result<String> {
-    const M: [&str; 12] =
-        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const M: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
     let bad = || Error::invalid(format!("Date invalide : {v}. Format attendu : AAAA-MM-JJ."));
-    let n: Vec<u16> = v.split('-').map(str::parse).collect::<Result<_, _>>().map_err(|_| bad())?;
+    let n: Vec<u16> = v
+        .split('-')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .map_err(|_| bad())?;
     match n[..] {
-        [y @ 1970..=9999, m @ 1..=12, d @ 1..=31] => Ok(format!("{d}-{}-{y}", M[usize::from(m) - 1])),
+        [y @ 1970..=9999, m @ 1..=12, d @ 1..=31] => {
+            Ok(format!("{d}-{}-{y}", M[usize::from(m) - 1]))
+        }
         _ => Err(bad()),
     }
 }
@@ -402,9 +514,12 @@ pub fn criteria(q: &Query, gmail: bool) -> Result<Vec<Token>> {
             }
         }
     }
-    for (key, value) in
-        [("FROM", &q.from), ("TO", &q.to), ("SUBJECT", &q.subject), ("BODY", &q.body)]
-    {
+    for (key, value) in [
+        ("FROM", &q.from),
+        ("TO", &q.to),
+        ("SUBJECT", &q.subject),
+        ("BODY", &q.body),
+    ] {
         if filled(value) {
             out.extend([raw(key), string(value)]);
         }
@@ -434,14 +549,19 @@ pub fn criteria(q: &Query, gmail: bool) -> Result<Vec<Token>> {
 pub fn keyword(tag: &str) -> Result<&str> {
     let ok = !tag.is_empty()
         && tag.len() <= 64
-        && tag.chars().all(|c| c.is_ascii_alphanumeric() || "$_-.".contains(c));
+        && tag
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "$_-.".contains(c));
     ok.then_some(tag).ok_or_else(|| {
         Error::invalid("Une étiquette n'accepte que lettres sans accent, chiffres, « - » et « _ ».")
     })
 }
 
 pub fn rows(fetches: &[Fetch], source: &Source) -> Vec<Row> {
-    fetches.iter().filter_map(|f| mime::row(f, source)).collect()
+    fetches
+        .iter()
+        .filter_map(|f| mime::row(f, source))
+        .collect()
 }
 
 /// Réserve de connexions d'un compte.
@@ -452,7 +572,10 @@ pub struct Pool {
 
 impl Default for Pool {
     fn default() -> Self {
-        Self { idle: Mutex::default(), permits: Arc::new(Semaphore::new(MAX_CONNS)) }
+        Self {
+            idle: Mutex::default(),
+            permits: Arc::new(Semaphore::new(MAX_CONNS)),
+        }
     }
 }
 
@@ -468,7 +591,10 @@ impl Lease {
     pub fn done(self) {
         let Self { mut conn, pool, .. } = self;
         conn.used = Instant::now();
-        pool.idle.lock().unwrap_or_else(|e| e.into_inner()).push(conn);
+        pool.idle
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(conn);
     }
 }
 
@@ -492,7 +618,10 @@ impl Pool {
         let permit = timeout(OP, self.permits.clone().acquire_owned())
             .await?
             .map_err(|_| Error::Timeout)?;
-        let slot = Slot { pool: self.clone(), permit };
+        let slot = Slot {
+            pool: self.clone(),
+            permit,
+        };
         while let Some(mut conn) = self.take(folder) {
             // Une connexion restée inactive peut avoir été coupée par le serveur ou la veille.
             if conn.used.elapsed() > IDLE_CHECK
@@ -524,11 +653,14 @@ pub struct Slot {
 
 impl Slot {
     pub fn fill(self, conn: Conn) -> Lease {
-        Lease { conn, pool: self.pool, _permit: self.permit }
+        Lease {
+            conn,
+            pool: self.pool,
+            _permit: self.permit,
+        }
     }
 }
 
-#[expect(clippy::large_enum_variant, reason = "valeur éphémère, aussitôt déstructurée")]
 pub enum Acquired {
     Ready(Lease),
     Empty(Slot),
@@ -546,14 +678,26 @@ mod tests {
 
     #[test]
     fn quotes_cannot_escape_the_search_string() {
-        let q = Query { from: "a\" DELETED \"\r\nx".into(), ..Default::default() };
-        assert_eq!(criteria(&q, false).unwrap()[1], Token::Raw(r#""a\" DELETED \"x""#.into()));
+        let q = Query {
+            from: "a\" DELETED \"\r\nx".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            criteria(&q, false).unwrap()[1],
+            Token::Raw(r#""a\" DELETED \"x""#.into())
+        );
     }
 
     #[test]
     fn accents_use_a_literal() {
-        let q = Query { subject: "été".into(), ..Default::default() };
-        assert_eq!(criteria(&q, false).unwrap()[1], Token::Literal("été".into()));
+        let q = Query {
+            subject: "été".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            criteria(&q, false).unwrap()[1],
+            Token::Literal("été".into())
+        );
     }
 
     #[test]
@@ -570,8 +714,14 @@ mod tests {
 
     #[test]
     fn roles_are_guessed_from_french_names() {
-        let mut f = vec![folder("INBOX", Some("/"), &[]), folder("Corbeille", Some("/"), &[])];
+        let mut f = vec![
+            folder("INBOX", Some("/"), &[]),
+            folder("Corbeille", Some("/"), &[]),
+        ];
         assign_roles(&mut f);
-        assert_eq!((f[0].role, f[1].role), (Some(Role::Inbox), Some(Role::Trash)));
+        assert_eq!(
+            (f[0].role, f[1].role),
+            (Some(Role::Inbox), Some(Role::Trash))
+        );
     }
 }

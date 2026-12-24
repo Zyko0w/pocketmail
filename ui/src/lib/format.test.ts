@@ -1,0 +1,56 @@
+import { describe, expect, it } from 'vitest'
+import type { MessageView, Row } from './api'
+import { parsePeople, parseSearch, replyDraft, threads, validEmail } from './format'
+
+const row = (uid: number, messageId: string, references: string[] = []): Row => ({
+  account: 'a', folder: 'INBOX', uid, messageId, references, from: { name: 'Zoé', email: 'zoe@x.fr' }, to: [], cc: [],
+  subject: 'Devis', date: 0, size: 0, hasAttachments: false, isList: false, seen: false, flagged: false, answered: false, draft: false, tags: []
+})
+const view = (over: Partial<MessageView> = {}): MessageView => ({
+  ...row(1, 'm1', ['m0']), to: [{ name: '', email: 'Moi@x.fr' }, { name: 'Léo', email: 'leo@x.fr' }], replyTo: [], html: null,
+  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, ...over
+})
+
+describe('conversations', () => {
+  it('relie des réponses dont le message commun est absent', () => {
+    expect(threads([row(3, 'c', ['x']), row(2, 'b', ['x']), row(1, 'z')]).map((t) => t.rows.length)).toEqual([2, 1])
+  })
+  it('ne regroupe pas les messages sans identifiant', () => {
+    expect(threads([row(1, ''), row(2, '')])).toHaveLength(2)
+  })
+  it('supporte une référence circulaire', () => {
+    expect(threads([row(1, 'a', ['b']), row(2, 'b', ['a'])])).toHaveLength(1)
+  })
+})
+
+describe('recherche', () => {
+  it('comprend les filtres et garde le texte libre', () => {
+    expect(parseSearch('de:zoe objet:"devis été" est:non-lu avec:pj facture mai'))
+      .toEqual({ from: 'zoe', subject: 'devis été', unread: true, attachments: true, text: 'facture mai' })
+  })
+  it('laisse intact un mot avec deux-points inconnus', () => {
+    expect(parseSearch('http://x.fr')).toEqual({ text: 'http://x.fr' })
+  })
+})
+
+describe('adresses', () => {
+  it('sépare les noms contenant une virgule', () => {
+    expect(parsePeople('"Dupont, Jean" <j@x.fr>; a@b.c')).toEqual([{ name: 'Dupont, Jean', email: 'j@x.fr' }, { name: '', email: 'a@b.c' }])
+  })
+  it('refuse une adresse incomplète', () => {
+    expect(['a@b', 'a b@c.fr', '@c.fr'].some(validEmail)).toBe(false)
+  })
+})
+
+describe('réponses', () => {
+  it('répond à tous sans s’inclure', () => {
+    const d = replyDraft(view(), 'all', ['moi@x.fr'], '')
+    expect([d.to.map((p) => p.email), d.cc.map((p) => p.email), d.references]).toEqual([['zoe@x.fr'], ['leo@x.fr'], ['m0', 'm1']])
+  })
+  it('échappe le texte cité', () => {
+    expect(replyDraft(view(), 'reply', ['moi@x.fr'], '').html).toContain('&lt;b&gt;salut')
+  })
+  it('joint les fichiers au transfert seulement', () => {
+    expect([replyDraft(view(), 'forward', [], '').forwarded.length, replyDraft(view(), 'reply', [], '').forwarded.length]).toEqual([1, 0])
+  })
+})

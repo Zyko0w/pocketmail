@@ -44,7 +44,9 @@ impl SecretStore for SystemStore {
                 Err(e) => return Err(err(e)),
             }
         }
-        String::from_utf8(out).map(Some).map_err(|_| Error::Secrets("entrée illisible".into()))
+        String::from_utf8(out)
+            .map(Some)
+            .map_err(|_| Error::Secrets("entrée illisible".into()))
     }
 
     fn set(&self, key: &str, value: &str) -> Result<()> {

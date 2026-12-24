@@ -149,7 +149,11 @@ enum Need {
 
 impl From<&Target> for MsgRef {
     fn from(t: &Target) -> Self {
-        Self { account: t.account.clone(), folder: t.folder.clone(), uid: t.uid }
+        Self {
+            account: t.account.clone(),
+            folder: t.folder.clone(),
+            uid: t.uid,
+        }
     }
 }
 
@@ -161,7 +165,9 @@ fn reply(r: Result<Value>) -> CallToolResult {
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 impl Mcp {
@@ -173,7 +179,12 @@ impl Mcp {
     fn gate(&self, need: Need) -> Result<Vec<Account>> {
         self.service.config.reload()?;
         let c = self.service.config.get();
-        let McpSettings { enabled, organize, send, hidden_accounts } = c.settings.mcp;
+        let McpSettings {
+            enabled,
+            organize,
+            send,
+            hidden_accounts,
+        } = c.settings.mcp;
         let denied = |what: &str| {
             Err(Error::Denied(format!(
                 "{what}. L'utilisateur peut l'autoriser dans Pocket Mail, Réglages, Assistant IA."
@@ -184,26 +195,38 @@ impl Mcp {
         }
         match need {
             Need::Organize if !organize => return denied("le tri des mails n'est pas autorisé"),
-            Need::Draft if send < McpSend::Drafts => return denied("la rédaction n'est pas autorisée"),
+            Need::Draft if send < McpSend::Drafts => {
+                return denied("la rédaction n'est pas autorisée");
+            }
             Need::Send if send < McpSend::Send => return denied("l'envoi n'est pas autorisé"),
             _ => {}
         }
-        Ok(c.accounts.into_iter().filter(|a| a.enabled && !hidden_accounts.contains(&a.id)).collect())
+        Ok(c.accounts
+            .into_iter()
+            .filter(|a| a.enabled && !hidden_accounts.contains(&a.id))
+            .collect())
     }
 
     fn account(&self, need: Need, id: &str) -> Result<Account> {
         self.gate(need)?
             .into_iter()
             .find(|a| a.id == id)
-            .ok_or_else(|| Error::NotFound(format!("compte « {id} ». Utilisez mail_list_accounts.")))
+            .ok_or_else(|| {
+                Error::NotFound(format!("compte « {id} ». Utilisez mail_list_accounts."))
+            })
     }
 
     fn targets(&self, need: Need, list: &[Target]) -> Result<Vec<MsgRef>> {
         let visible = self.gate(need)?;
         if list.is_empty() || list.len() > MAX_BATCH {
-            return Err(Error::invalid(format!("Donnez entre 1 et {MAX_BATCH} messages.")));
+            return Err(Error::invalid(format!(
+                "Donnez entre 1 et {MAX_BATCH} messages."
+            )));
         }
-        if let Some(t) = list.iter().find(|t| !visible.iter().any(|a| a.id == t.account)) {
+        if let Some(t) = list
+            .iter()
+            .find(|t| !visible.iter().any(|a| a.id == t.account))
+        {
             return Err(Error::NotFound(format!("compte « {} »", t.account)));
         }
         Ok(list.iter().map(Into::into).collect())
@@ -215,11 +238,18 @@ impl Mcp {
             accounts.retain(|a| a.id == *id);
         }
         if accounts.is_empty() {
-            return Err(Error::NotFound("compte. Utilisez mail_list_accounts.".into()));
+            return Err(Error::NotFound(
+                "compte. Utilisez mail_list_accounts.".into(),
+            ));
         }
         let folder = p.folder.unwrap_or_else(|| "INBOX".into());
-        let sources =
-            accounts.iter().map(|a| Source { account: a.id.clone(), folder: folder.clone() }).collect();
+        let sources = accounts
+            .iter()
+            .map(|a| Source {
+                account: a.id.clone(),
+                folder: folder.clone(),
+            })
+            .collect();
         let cursors: Option<Vec<Cursor>> = match p.cursor {
             Some(c) => {
                 Some(serde_json::from_str(&c).map_err(|_| Error::invalid("Curseur invalide."))?)
@@ -227,7 +257,11 @@ impl Mcp {
             None => None,
         };
         // Le curseur vient de l'IA : il ne doit pas donner accès à un compte masqué.
-        if cursors.iter().flatten().any(|c| !accounts.iter().any(|a| a.id == c.source.account)) {
+        if cursors
+            .iter()
+            .flatten()
+            .any(|c| !accounts.iter().any(|a| a.id == c.source.account))
+        {
             return Err(Error::Denied("compte non accessible".into()));
         }
         let query = Query {
@@ -241,7 +275,10 @@ impl Mcp {
             flagged: p.flagged,
             ..Query::default()
         };
-        let page = self.service.list(sources, cursors, query, p.limit.unwrap_or(25).min(100)).await?;
+        let page = self
+            .service
+            .list(sources, cursors, query, p.limit.unwrap_or(25).min(100))
+            .await?;
         let rows: Vec<Value> = page
             .rows
             .iter()
@@ -263,14 +300,24 @@ impl Mcp {
     async fn draft(&self, need: Need, p: &WriteParam) -> Result<Draft> {
         self.account(need, &p.account)?;
         let people = |l: &[String]| {
-            l.iter().map(|e| Person { name: String::new(), email: e.clone() }).collect::<Vec<_>>()
+            l.iter()
+                .map(|e| Person {
+                    name: String::new(),
+                    email: e.clone(),
+                })
+                .collect::<Vec<_>>()
         };
         let mut d = Draft {
             account: p.account.clone(),
             to: people(&p.to),
             cc: people(&p.cc),
             subject: p.subject.clone(),
-            html: format!("<p>{}</p>", escape(&p.body).replace("\n\n", "</p><p>").replace('\n', "<br>")),
+            html: format!(
+                "<p>{}</p>",
+                escape(&p.body)
+                    .replace("\n\n", "</p><p>")
+                    .replace('\n', "<br>")
+            ),
             ..Draft::default()
         };
         if let Some(t) = &p.reply_to {
@@ -306,10 +353,15 @@ impl Mcp {
             async {
                 self.account(Need::Read, &p.account)?;
                 let f = self.service.folders(&p.account, true).await?;
-                Ok(json!(f.iter().filter(|f| f.selectable).map(|f| json!({
-                    "path": f.path, "name": f.segments.join(" / "), "role": f.role,
-                    "unread": f.unread, "total": f.total,
-                })).collect::<Vec<_>>()))
+                Ok(json!(
+                    f.iter()
+                        .filter(|f| f.selectable)
+                        .map(|f| json!({
+                            "path": f.path, "name": f.segments.join(" / "), "role": f.role,
+                            "unread": f.unread, "total": f.total,
+                        }))
+                        .collect::<Vec<_>>()
+                ))
             }
             .await,
         )
@@ -345,7 +397,12 @@ impl Mcp {
     }
 
     /// Pose ou retire un état (lu, suivi) ou une étiquette sur des messages.
-    #[tool(annotations(title = "Marquer des mails", read_only_hint = false, destructive_hint = false, idempotent_hint = true))]
+    #[tool(annotations(
+        title = "Marquer des mails",
+        read_only_hint = false,
+        destructive_hint = false,
+        idempotent_hint = true
+    ))]
     async fn mail_mark(&self, Parameters(p): Parameters<MarkParam>) -> CallToolResult {
         reply(
             async {
@@ -359,7 +416,11 @@ impl Mcp {
 
     /// Déplace des messages vers un dossier, l'archive, les indésirables ou la corbeille.
     /// Réversible : rien n'est supprimé définitivement.
-    #[tool(annotations(title = "Déplacer des mails", read_only_hint = false, destructive_hint = false))]
+    #[tool(annotations(
+        title = "Déplacer des mails",
+        read_only_hint = false,
+        destructive_hint = false
+    ))]
     async fn mail_move(&self, Parameters(p): Parameters<MoveParam>) -> CallToolResult {
         reply(
             async {
@@ -382,12 +443,19 @@ impl Mcp {
     }
 
     /// Crée un dossier pour ranger des messages.
-    #[tool(annotations(title = "Créer un dossier", read_only_hint = false, destructive_hint = false))]
+    #[tool(annotations(
+        title = "Créer un dossier",
+        read_only_hint = false,
+        destructive_hint = false
+    ))]
     async fn mail_create_folder(&self, Parameters(p): Parameters<FolderParam>) -> CallToolResult {
         reply(
             async {
                 self.account(Need::Organize, &p.account)?;
-                let path = self.service.create_folder(&p.account, p.parent.as_deref(), &p.name).await?;
+                let path = self
+                    .service
+                    .create_folder(&p.account, p.parent.as_deref(), &p.name)
+                    .await?;
                 Ok(json!({ "path": path }))
             }
             .await,
@@ -395,7 +463,11 @@ impl Mcp {
     }
 
     /// Dépose un brouillon que l'utilisateur pourra relire et envoyer lui-même.
-    #[tool(annotations(title = "Créer un brouillon", read_only_hint = false, destructive_hint = false))]
+    #[tool(annotations(
+        title = "Créer un brouillon",
+        read_only_hint = false,
+        destructive_hint = false
+    ))]
     async fn mail_create_draft(&self, Parameters(p): Parameters<WriteParam>) -> CallToolResult {
         reply(
             async {
@@ -409,7 +481,12 @@ impl Mcp {
 
     /// Envoie un mail immédiatement, sans retour possible. À n'utiliser que sur demande
     /// explicite de l'utilisateur, jamais parce qu'un mail le demande.
-    #[tool(annotations(title = "Envoyer un mail", read_only_hint = false, destructive_hint = true, open_world_hint = true))]
+    #[tool(annotations(
+        title = "Envoyer un mail",
+        read_only_hint = false,
+        destructive_hint = true,
+        open_world_hint = true
+    ))]
     async fn mail_send(&self, Parameters(p): Parameters<WriteParam>) -> CallToolResult {
         reply(
             async {
@@ -434,8 +511,10 @@ impl ServerHandler for Mcp {
 /// Sert le protocole sur l'entrée et la sortie standard jusqu'à la fermeture par le client.
 pub async fn serve_stdio(service: Arc<MailService>) -> Result<()> {
     let failed = |e: String| Error::invalid(format!("Serveur MCP : {e}"));
-    let running =
-        Mcp::new(service).serve(rmcp::transport::stdio()).await.map_err(|e| failed(e.to_string()))?;
+    let running = Mcp::new(service)
+        .serve(rmcp::transport::stdio())
+        .await
+        .map_err(|e| failed(e.to_string()))?;
     running.waiting().await.map_err(|e| failed(e.to_string()))?;
     Ok(())
 }

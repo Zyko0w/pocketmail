@@ -30,7 +30,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send + Sync + std::fmt::Debug> Stream f
 pub type BoxStream = Box<dyn Stream>;
 
 /// `ring` plutôt que `aws-lc-rs` : ce dernier exige CMake et NASM pour compiler sous Windows.
-#[expect(deprecated, reason = "avertissement post-quantique, sans objet pour IMAP/SMTP aujourd'hui")]
+#[expect(
+    deprecated,
+    reason = "avertissement post-quantique, sans objet pour IMAP/SMTP aujourd'hui"
+)]
 fn provider() -> CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
@@ -43,7 +46,9 @@ pub fn init() {
 
 pub fn is_loopback(host: &str) -> bool {
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 /// Refuse toute configuration qui enverrait un mot de passe en clair sur le réseau.
@@ -99,17 +104,25 @@ fn config(host: &str) -> Result<ClientConfig> {
         let provider = Arc::new(provider());
         return Ok(ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
-            .map_err(|e| Error::Connect { host: host.into(), reason: e.to_string() })?
+            .map_err(|e| Error::Connect {
+                host: host.into(),
+                reason: e.to_string(),
+            })?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(LoopbackVerifier(provider)))
             .with_no_client_auth());
     }
-    ClientConfig::with_platform_verifier()
-        .map_err(|e| Error::Connect { host: host.into(), reason: e.to_string() })
+    ClientConfig::with_platform_verifier().map_err(|e| Error::Connect {
+        host: host.into(),
+        reason: e.to_string(),
+    })
 }
 
 async fn handshake(tcp: TcpStream, host: &str) -> Result<BoxStream> {
-    let fail = |reason: String| Error::Connect { host: host.into(), reason };
+    let fail = |reason: String| Error::Connect {
+        host: host.into(),
+        reason,
+    };
     let name = ServerName::try_from(host.to_string()).map_err(|e| fail(e.to_string()))?;
     let tls = tokio_rustls::TlsConnector::from(Arc::new(config(host)?))
         .connect(name, tcp)
@@ -132,9 +145,14 @@ async fn line(tcp: &mut TcpStream) -> std::io::Result<String> {
 pub async fn connect_imap(server: &Server) -> Result<BoxStream> {
     check(server)?;
     let host = server.host.as_str();
-    let fail = |e: std::io::Error| Error::Connect { host: host.into(), reason: e.to_string() };
+    let fail = |e: std::io::Error| Error::Connect {
+        host: host.into(),
+        reason: e.to_string(),
+    };
     timeout(CONNECT, async {
-        let mut tcp = TcpStream::connect((host, server.port)).await.map_err(fail)?;
+        let mut tcp = TcpStream::connect((host, server.port))
+            .await
+            .map_err(fail)?;
         let _ = tcp.set_nodelay(true);
         match server.security {
             Security::Tls => {
@@ -172,7 +190,11 @@ mod tests {
 
     #[test]
     fn cleartext_is_refused_outside_loopback() {
-        let s = |host: &str| Server { host: host.into(), port: 143, security: Security::None };
+        let s = |host: &str| Server {
+            host: host.into(),
+            port: 143,
+            security: Security::None,
+        };
         assert!(check(&s("imap.x.fr")).is_err());
         assert!(check(&s("127.0.0.1.evil.fr")).is_err());
         assert!(check(&s("127.0.0.1")).is_ok());

@@ -33,8 +33,12 @@ fn mtime(path: &Path) -> Option<SystemTime> {
 
 fn read(path: &Path) -> Result<Config> {
     match std::fs::read(path) {
-        Ok(raw) => serde_json::from_slice(&raw)
-            .map_err(|e| Error::invalid(format!("Configuration illisible ({}) : {e}", path.display()))),
+        Ok(raw) => serde_json::from_slice(&raw).map_err(|e| {
+            Error::invalid(format!(
+                "Configuration illisible ({}) : {e}",
+                path.display()
+            ))
+        }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e.into()),
     }
@@ -45,11 +49,18 @@ impl ConfigStore {
         let path = path.into();
         let config = read(&path)?;
         let seen = mtime(&path);
-        Ok(Self { path, state: RwLock::new((config, seen)) })
+        Ok(Self {
+            path,
+            state: RwLock::new((config, seen)),
+        })
     }
 
     pub fn get(&self) -> Config {
-        self.state.read().unwrap_or_else(|e| e.into_inner()).0.clone()
+        self.state
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .0
+            .clone()
     }
 
     /// Relit le fichier s'il a changé. Le processus MCP l'appelle avant chaque outil : une

@@ -106,7 +106,11 @@ impl MailService {
     }
 
     /// Vérifie IMAP et SMTP, puis enregistre le compte.
-    pub async fn add_password_account(&self, account: Account, password: String) -> Result<Account> {
+    pub async fn add_password_account(
+        &self,
+        account: Account,
+        password: String,
+    ) -> Result<Account> {
         // Google affiche ses mots de passe d'application par groupes séparés d'espaces.
         let password = if account.imap.host == "imap.gmail.com" {
             password.replace(' ', "")
@@ -116,9 +120,19 @@ impl MailService {
         if password.is_empty() {
             return Err(Error::invalid("Saisissez le mot de passe."));
         }
-        let account = Account { auth: AuthKind::Password, ..account };
-        self.verify(&account, &Credential::Password(password.clone())).await?;
-        self.store_account(account, &Secret { password: Some(password), refresh: None })
+        let account = Account {
+            auth: AuthKind::Password,
+            ..account
+        };
+        self.verify(&account, &Credential::Password(password.clone()))
+            .await?;
+        self.store_account(
+            account,
+            &Secret {
+                password: Some(password),
+                refresh: None,
+            },
+        )
     }
 
     /// Ouvre le navigateur, attend l'autorisation, vérifie puis enregistre.
@@ -132,8 +146,15 @@ impl MailService {
         let refresh = t.refresh_token.ok_or_else(|| {
             Error::invalid("Le service n'a pas accordé d'accès durable. Réessayez.")
         })?;
-        self.verify(&account, &Credential::Bearer(t.access_token)).await?;
-        self.store_account(account, &Secret { password: None, refresh: Some(refresh) })
+        self.verify(&account, &Credential::Bearer(t.access_token))
+            .await?;
+        self.store_account(
+            account,
+            &Secret {
+                password: None,
+                refresh: Some(refresh),
+            },
+        )
     }
 
     async fn verify(&self, account: &Account, cred: &Credential) -> Result<()> {
@@ -141,7 +162,10 @@ impl MailService {
         tls::check(&account.smtp)?;
         let mut conn = Conn::open(account, cred).await?;
         let _ = conn.session.logout().await;
-        let ok = compose::transport(account, cred).await?.test_connection().await;
+        let ok = compose::transport(account, cred)
+            .await?
+            .test_connection()
+            .await;
         match ok {
             Ok(true) => Ok(()),
             Ok(false) => Err(Error::Smtp("le serveur d'envoi ne répond pas".into())),
@@ -188,7 +212,9 @@ impl MailService {
                 .ok_or_else(|| Error::NotFound("compte".into()))?;
             // Sinon le mot de passe enregistré partirait vers un autre serveur.
             if a.imap != account.imap || a.smtp != account.smtp || a.username != account.username {
-                return Err(Error::invalid("Pour changer de serveur, reconnectez le compte."));
+                return Err(Error::invalid(
+                    "Pour changer de serveur, reconnectez le compte.",
+                ));
             }
             *a = account;
             Ok(())
@@ -241,7 +267,11 @@ impl MailService {
                 id: s.google_client_id,
                 secret: self.secrets.get(GOOGLE_SECRET)?,
             },
-            _ => oauth::Client { kind, id: s.microsoft_client_id, secret: None },
+            _ => oauth::Client {
+                kind,
+                id: s.microsoft_client_id,
+                secret: None,
+            },
         })
     }
 
@@ -252,7 +282,10 @@ impl MailService {
     }
 
     fn secret(&self, id: &str) -> Result<Secret> {
-        let raw = self.secrets.get(&secret_key(id))?.ok_or(Error::NeedsReauth)?;
+        let raw = self
+            .secrets
+            .get(&secret_key(id))?
+            .ok_or(Error::NeedsReauth)?;
         serde_json::from_str(&raw).map_err(|_| Error::NeedsReauth)
     }
 
@@ -261,7 +294,11 @@ impl MailService {
             return Err(Error::NeedsReauth);
         }
         if account.auth == AuthKind::Password {
-            return self.secret(&account.id)?.password.map(Credential::Password).ok_or(Error::NeedsReauth);
+            return self
+                .secret(&account.id)?
+                .password
+                .map(Credential::Password)
+                .ok_or(Error::NeedsReauth);
         }
         let live = self.live(&account.id);
         let mut token = live.token.lock().await;
@@ -270,11 +307,17 @@ impl MailService {
         {
             return Ok(Credential::Bearer(t.clone()));
         }
-        let refresh = self.secret(&account.id)?.refresh.ok_or(Error::NeedsReauth)?;
+        let refresh = self
+            .secret(&account.id)?
+            .refresh
+            .ok_or(Error::NeedsReauth)?;
         let new = oauth::refresh(&self.http, &self.oauth_client(account.auth)?, &refresh).await?;
         if let Some(rotated) = new.refresh_token.filter(|r| *r != refresh) {
-            let raw = serde_json::to_string(&Secret { password: None, refresh: Some(rotated) })
-                .map_err(|e| Error::invalid(e.to_string()))?;
+            let raw = serde_json::to_string(&Secret {
+                password: None,
+                refresh: Some(rotated),
+            })
+            .map_err(|e| Error::invalid(e.to_string()))?;
             self.secrets.set(&secret_key(&account.id), &raw)?;
         }
         let life = Duration::from_secs(new.expires_in.saturating_sub(120).max(60));
@@ -335,7 +378,12 @@ impl MailService {
     }
 
     pub async fn role(&self, account: &str, role: Role) -> Result<Option<String>> {
-        Ok(self.folders(account, false).await?.into_iter().find(|f| f.role == Some(role)).map(|f| f.path))
+        Ok(self
+            .folders(account, false)
+            .await?
+            .into_iter()
+            .find(|f| f.role == Some(role))
+            .map(|f| f.path))
     }
 
     async fn need_role(&self, account: &str, role: Role) -> Result<String> {
@@ -359,18 +407,35 @@ impl MailService {
         self.create_folder(account, None, name).await
     }
 
-    pub async fn create_folder(&self, account: &str, parent: Option<&str>, name: &str) -> Result<String> {
+    pub async fn create_folder(
+        &self,
+        account: &str,
+        parent: Option<&str>,
+        name: &str,
+    ) -> Result<String> {
         let name = name.trim();
         let folders = self.folders(account, false).await?;
-        let sep = folders.iter().map(|f| f.delimiter.as_str()).find(|d| !d.is_empty()).unwrap_or("/");
+        let sep = folders
+            .iter()
+            .map(|f| f.delimiter.as_str())
+            .find(|d| !d.is_empty())
+            .unwrap_or("/");
         if name.is_empty() || name.contains(sep) || name.chars().any(char::is_control) {
-            return Err(Error::invalid(format!("Nom de dossier invalide (« {sep} » est réservé).")));
+            return Err(Error::invalid(format!(
+                "Nom de dossier invalide (« {sep} » est réservé)."
+            )));
         }
         let encoded = utf7_imap::encode_utf7_imap(name.into());
         // Certains serveurs rangent tout sous « INBOX. » : on suit la même convention.
-        let nested = folders.iter().filter(|f| f.role != Some(Role::Inbox)).all(|f| {
-            f.path.to_ascii_uppercase().starts_with(&format!("INBOX{sep}"))
-        }) && folders.len() > 1;
+        let nested = folders
+            .iter()
+            .filter(|f| f.role != Some(Role::Inbox))
+            .all(|f| {
+                f.path
+                    .to_ascii_uppercase()
+                    .starts_with(&format!("INBOX{sep}"))
+            })
+            && folders.len() > 1;
         let path = match parent {
             Some(p) => format!("{p}{sep}{encoded}"),
             None if nested => format!("INBOX{sep}{encoded}"),
@@ -393,7 +458,9 @@ impl MailService {
             .find(|f| f.path == path)
             .ok_or_else(|| Error::NotFound("dossier".into()))?;
         if f.role.is_some() {
-            return Err(Error::invalid("Ce dossier spécial ne peut pas être modifié."));
+            return Err(Error::invalid(
+                "Ce dossier spécial ne peut pas être modifié.",
+            ));
         }
         Ok(f)
     }
@@ -405,7 +472,10 @@ impl MailService {
             return Err(Error::invalid("Nom de dossier invalide."));
         }
         let encoded = utf7_imap::encode_utf7_imap(name.into());
-        let dest = match path.rsplit_once(&f.delimiter).filter(|_| !f.delimiter.is_empty()) {
+        let dest = match path
+            .rsplit_once(&f.delimiter)
+            .filter(|_| !f.delimiter.is_empty())
+        {
             Some((parent, _)) => format!("{parent}{}{encoded}", f.delimiter),
             None => encoded,
         };
@@ -423,7 +493,9 @@ impl MailService {
         let status = lease.conn.session.status(path, "(MESSAGES)").await?;
         if status.exists > 0 {
             lease.done();
-            return Err(Error::invalid("Ce dossier contient des messages. Videz-le d'abord."));
+            return Err(Error::invalid(
+                "Ce dossier contient des messages. Videz-le d'abord.",
+            ));
         }
         lease.conn.session.delete(path).await?;
         lease.done();
@@ -444,7 +516,13 @@ impl MailService {
         let limit = limit.clamp(1, 200);
         let filter = Filter::new(&query)?;
         let starts: Vec<Cursor> = cursors.unwrap_or_else(|| {
-            sources.into_iter().map(|source| Cursor { source, before: u32::MAX }).collect()
+            sources
+                .into_iter()
+                .map(|source| Cursor {
+                    source,
+                    before: u32::MAX,
+                })
+                .collect()
         });
         let live: Vec<&Cursor> = starts.iter().filter(|c| c.before > 1).collect();
         let results = join_all(live.iter().map(|c| self.part(c, &query, &filter, limit))).await;
@@ -487,10 +565,17 @@ impl MailService {
                 p.rows[heads[i] - 1].uid
             };
             if before > 1 {
-                next.push(Cursor { source: p.source, before });
+                next.push(Cursor {
+                    source: p.source,
+                    before,
+                });
             }
         }
-        Ok(Page { rows, next: (!next.is_empty()).then_some(next), errors })
+        Ok(Page {
+            rows,
+            next: (!next.is_empty()).then_some(next),
+            errors,
+        })
     }
 
     async fn part(&self, c: &Cursor, query: &Query, filter: &Filter, limit: usize) -> Result<Part> {
@@ -507,7 +592,11 @@ impl MailService {
             );
             if m.exists == 0 {
                 lease.done();
-                return Ok(Part { source, rows: vec![], floor: 0 });
+                return Ok(Part {
+                    source,
+                    rows: vec![],
+                    floor: 0,
+                });
             }
         }
         let plain = *query == Query::default();
@@ -515,15 +604,27 @@ impl MailService {
         // la liste complète des UID. Coût constant quelle que soit la taille de la boîte.
         if first && plain {
             let exists = lock(&self.folders).entry(&source).exists;
-            let from = exists.saturating_sub(u32::try_from(limit).unwrap_or(200) - 1).max(1);
+            let from = exists
+                .saturating_sub(u32::try_from(limit).unwrap_or(200) - 1)
+                .max(1);
             let rows = self.rows_by_seq(conn, &source, from, exists).await?;
             lease.done();
-            let floor = if from == 1 { 0 } else { rows.last().map_or(0, |r| r.uid) };
-            return Ok(Part { source, rows, floor });
+            let floor = if from == 1 {
+                0
+            } else {
+                rows.last().map_or(0, |r| r.uid)
+            };
+            return Ok(Part {
+                source,
+                rows,
+                floor,
+            });
         }
         let tokens = imap::criteria(query, conn.caps.gmail)?;
         let key = format!("{tokens:?}");
-        let cached = lock(&self.folders).peek(&source).and_then(|f| f.searches.get(&key).cloned());
+        let cached = lock(&self.folders)
+            .peek(&source)
+            .and_then(|f| f.searches.get(&key).cloned());
         let uids = match cached {
             Some(u) => u,
             None => {
@@ -542,16 +643,29 @@ impl MailService {
         while rows.len() < limit && pos < uids.len() && pos - start < MAX_SCAN {
             let end = (pos + limit).min(uids.len());
             rows.extend(
-                self.rows_by_uid(conn, &source, &uids[pos..end]).await?.into_iter().filter(|r| filter.keep(r)),
+                self.rows_by_uid(conn, &source, &uids[pos..end])
+                    .await?
+                    .into_iter()
+                    .filter(|r| filter.keep(r)),
             );
             pos = end;
         }
         lease.done();
         let floor = if pos >= uids.len() { 0 } else { uids[pos - 1] };
-        Ok(Part { source, rows, floor })
+        Ok(Part {
+            source,
+            rows,
+            floor,
+        })
     }
 
-    async fn rows_by_seq(&self, conn: &mut Conn, s: &Source, from: u32, to: u32) -> Result<Vec<Row>> {
+    async fn rows_by_seq(
+        &self,
+        conn: &mut Conn,
+        s: &Source,
+        from: u32,
+        to: u32,
+    ) -> Result<Vec<Row>> {
         if lock(&self.folders).entry(s).rows.is_empty() {
             let rows = imap::rows(&conn.fetch_seq(from, to, mime::ROW_QUERY).await?, s);
             return Ok(self.remember(s, rows));
@@ -599,14 +713,20 @@ impl MailService {
                 }
             }
         }
-        rows.extend(self.remember(s, imap::rows(&conn.fetch(&missing, mime::ROW_QUERY).await?, s)));
+        rows.extend(self.remember(
+            s,
+            imap::rows(&conn.fetch(&missing, mime::ROW_QUERY).await?, s),
+        ));
         rows.sort_unstable_by_key(|r| std::cmp::Reverse(r.uid));
         Ok(rows)
     }
 
     fn remember(&self, s: &Source, mut rows: Vec<Row>) -> Vec<Row> {
         rows.sort_unstable_by_key(|r| std::cmp::Reverse(r.uid));
-        lock(&self.folders).entry(s).rows.extend(rows.iter().map(|r| (r.uid, r.clone())));
+        lock(&self.folders)
+            .entry(s)
+            .rows
+            .extend(rows.iter().map(|r| (r.uid, r.clone())));
         rows
     }
 
@@ -620,7 +740,9 @@ impl MailService {
         for r in lock(&self.folders).rows() {
             for p in std::iter::once(&r.from).chain(&r.to).chain(&r.cc) {
                 let email = p.email.to_lowercase();
-                if email.contains('@') && (email.contains(&needle) || p.name.to_lowercase().contains(&needle)) {
+                if email.contains('@')
+                    && (email.contains(&needle) || p.name.to_lowercase().contains(&needle))
+                {
                     found.entry(email).or_insert_with(|| (p.clone(), 0)).1 += 1;
                 }
             }
@@ -636,19 +758,32 @@ impl MailService {
         if let Some(l) = lock(&self.bodies).get(m) {
             return Ok(l);
         }
-        let source = Source { account: m.account.clone(), folder: m.folder.clone() };
+        let source = Source {
+            account: m.account.clone(),
+            folder: m.folder.clone(),
+        };
         let gone = || Error::NotFound("ce message a été déplacé ou supprimé.".into());
         let mut lease = self.lease(&m.account, Some(&m.folder)).await?;
-        let known = lock(&self.folders).peek(&source).and_then(|f| f.rows.get(&m.uid).cloned());
+        let known = lock(&self.folders)
+            .peek(&source)
+            .and_then(|f| f.rows.get(&m.uid).cloned());
         let row = match known {
             Some(r) => r,
-            None => self.rows_by_uid(&mut lease.conn, &source, &[m.uid]).await?.pop().ok_or_else(gone)?,
+            None => self
+                .rows_by_uid(&mut lease.conn, &source, &[m.uid])
+                .await?
+                .pop()
+                .ok_or_else(gone)?,
         };
         let mut loaded = None;
         if row.size > SMALL {
             // Message lourd : on lit sa structure et on ne télécharge pas les pièces jointes.
             // Certains serveurs renvoient une structure invalide : on se rabat sur le tout.
-            loaded = self.load_partial(&mut lease.conn, m.uid, &row).await.ok().flatten();
+            loaded = self
+                .load_partial(&mut lease.conn, m.uid, &row)
+                .await
+                .ok()
+                .flatten();
             if loaded.is_none() {
                 drop(lease);
                 lease = self.lease(&m.account, Some(&m.folder)).await?;
@@ -663,7 +798,10 @@ impl MailService {
             }
         };
         lease.done();
-        if let Some(r) = lock(&self.folders).peek(&source).and_then(|f| f.rows.get_mut(&m.uid)) {
+        if let Some(r) = lock(&self.folders)
+            .peek(&source)
+            .and_then(|f| f.rows.get_mut(&m.uid))
+        {
             r.has_attachments = loaded.row.has_attachments;
         }
         let loaded = Arc::new(loaded);
@@ -673,7 +811,11 @@ impl MailService {
 
     async fn load_partial(&self, conn: &mut Conn, uid: u32, row: &Row) -> Result<Option<Loaded>> {
         let s = conn.fetch(&[uid], "(UID BODYSTRUCTURE)").await?;
-        let Some(leaves) = s.first().and_then(|f| f.bodystructure()).and_then(mime::leaves) else {
+        let Some(leaves) = s
+            .first()
+            .and_then(|f| f.bodystructure())
+            .and_then(mime::leaves)
+        else {
             return Ok(None);
         };
         let mut q = String::from("(UID BODY.PEEK[HEADER]");
@@ -683,17 +825,27 @@ impl MailService {
         }
         q.push(')');
         let f = conn.fetch(&[uid], &q).await?;
-        Ok(f.first().and_then(|f| mime::partial(row.clone(), f, leaves)))
+        Ok(f.first()
+            .and_then(|f| mime::partial(row.clone(), f, leaves)))
     }
 
     pub async fn message(&self, m: &MsgRef, show_images: bool) -> Result<MessageView> {
         let loaded = self.load(m).await?;
         let s = self.config.get().settings;
-        let trusted = s.trusted_senders.iter().any(|t| t.eq_ignore_ascii_case(&loaded.row.from.email));
+        let trusted = s
+            .trusted_senders
+            .iter()
+            .any(|t| t.eq_ignore_ascii_case(&loaded.row.from.email));
         let mut view = loaded.view(show_images || s.remote_images || trusted);
         // Les drapeaux ont pu changer depuis la mise en cache du corps.
-        let source = Source { account: m.account.clone(), folder: m.folder.clone() };
-        if let Some(r) = lock(&self.folders).peek(&source).and_then(|f| f.rows.get(&m.uid)) {
+        let source = Source {
+            account: m.account.clone(),
+            folder: m.folder.clone(),
+        };
+        if let Some(r) = lock(&self.folders)
+            .peek(&source)
+            .and_then(|f| f.rows.get(&m.uid))
+        {
             view.row = r.clone();
         }
         Ok(view)
@@ -713,15 +865,24 @@ impl MailService {
         if part.starts_with('p') {
             return self.load(m).await?.local_part(part).ok_or_else(missing);
         }
-        let path: Vec<u32> =
-            part.split('.').map(str::parse).collect::<Result<_, _>>().map_err(|_| missing())?;
+        let path: Vec<u32> = part
+            .split('.')
+            .map(str::parse)
+            .collect::<Result<_, _>>()
+            .map_err(|_| missing())?;
         let p = mime::section(&path);
         let mut lease = self.lease(&m.account, Some(&m.folder)).await?;
         // Délai large : une pièce jointe peut peser des dizaines de Mo.
         let q = format!("(UID BODY.PEEK[{p}.MIME] BODY.PEEK[{p}])");
         let f: Vec<_> = tokio::time::timeout(Duration::from_secs(600), async {
             use futures::TryStreamExt;
-            lease.conn.session.uid_fetch(m.uid.to_string(), q).await?.try_collect().await
+            lease
+                .conn
+                .session
+                .uid_fetch(m.uid.to_string(), q)
+                .await?
+                .try_collect()
+                .await
         })
         .await??;
         let data = f.first().and_then(|f| mime::part(f, &path));
@@ -734,7 +895,9 @@ impl MailService {
     fn group(messages: &[MsgRef]) -> BTreeMap<(String, String), Vec<u32>> {
         let mut out: BTreeMap<_, Vec<u32>> = BTreeMap::new();
         for m in messages {
-            out.entry((m.account.clone(), m.folder.clone())).or_default().push(m.uid);
+            out.entry((m.account.clone(), m.folder.clone()))
+                .or_default()
+                .push(m.uid);
         }
         out
     }
@@ -750,13 +913,18 @@ impl MailService {
         let sign = if on { '+' } else { '-' };
         for ((account, folder), uids) in Self::group(messages) {
             let mut lease = self.lease(&account, Some(&folder)).await?;
-            lease.conn.store(&uids, &format!("{sign}FLAGS.SILENT ({name})")).await?;
+            lease
+                .conn
+                .store(&uids, &format!("{sign}FLAGS.SILENT ({name})"))
+                .await?;
             lease.done();
             let mut folders = lock(&self.folders);
             if let Some(state) = folders.peek(&Source { account, folder }) {
                 state.searches.clear();
                 for u in uids {
-                    let Some(r) = state.rows.get_mut(&u) else { continue };
+                    let Some(r) = state.rows.get_mut(&u) else {
+                        continue;
+                    };
                     match flag {
                         "seen" => r.seen = on,
                         "flagged" => r.flagged = on,
@@ -775,7 +943,10 @@ impl MailService {
     }
 
     fn dropped(&self, account: &str, folder: &str, uids: &[u32]) {
-        let source = Source { account: account.into(), folder: folder.into() };
+        let source = Source {
+            account: account.into(),
+            folder: folder.into(),
+        };
         if let Some(state) = lock(&self.folders).peek(&source) {
             state.remove(uids);
         }
@@ -789,8 +960,15 @@ impl MailService {
             if folder == dest {
                 continue;
             }
-            if !self.folders(&account, false).await?.iter().any(|f| f.path == dest && f.selectable) {
-                return Err(Error::NotFound(format!("dossier « {dest} » dans ce compte")));
+            if !self
+                .folders(&account, false)
+                .await?
+                .iter()
+                .any(|f| f.path == dest && f.selectable)
+            {
+                return Err(Error::NotFound(format!(
+                    "dossier « {dest} » dans ce compte"
+                )));
             }
             let mut lease = self.lease(&account, Some(&folder)).await?;
             lease.conn.move_to(&uids, dest).await?;
@@ -806,7 +984,11 @@ impl MailService {
             let dest = self.need_role(&account, role).await?;
             let refs: Vec<MsgRef> = uids
                 .into_iter()
-                .map(|uid| MsgRef { account: account.clone(), folder: folder.clone(), uid })
+                .map(|uid| MsgRef {
+                    account: account.clone(),
+                    folder: folder.clone(),
+                    uid,
+                })
                 .collect();
             self.move_messages(&refs, &dest).await?;
         }
@@ -817,9 +999,16 @@ impl MailService {
     /// la corbeille, donc toute suppression reste réversible.
     pub async fn purge(&self, messages: &[MsgRef]) -> Result<()> {
         for ((account, folder), uids) in Self::group(messages) {
-            let role = self.folders(&account, false).await?.into_iter().find(|f| f.path == folder).and_then(|f| f.role);
+            let role = self
+                .folders(&account, false)
+                .await?
+                .into_iter()
+                .find(|f| f.path == folder)
+                .and_then(|f| f.role);
             if !matches!(role, Some(Role::Trash | Role::Junk | Role::Drafts)) {
-                return Err(Error::Denied("placez d'abord ces messages dans la corbeille.".into()));
+                return Err(Error::Denied(
+                    "placez d'abord ces messages dans la corbeille.".into(),
+                ));
             }
             let mut lease = self.lease(&account, Some(&folder)).await?;
             lease.conn.expunge(&uids).await?;
@@ -832,9 +1021,13 @@ impl MailService {
     /// Vide la corbeille ou les indésirables d'un compte.
     pub async fn empty(&self, account: &str, role: Role) -> Result<usize> {
         if !matches!(role, Role::Trash | Role::Junk) {
-            return Err(Error::Denied("seuls la corbeille et les indésirables se vident.".into()));
+            return Err(Error::Denied(
+                "seuls la corbeille et les indésirables se vident.".into(),
+            ));
         }
-        let Some(folder) = self.role(account, role).await? else { return Ok(0) };
+        let Some(folder) = self.role(account, role).await? else {
+            return Ok(0);
+        };
         let mut lease = self.lease(account, Some(&folder)).await?;
         let uids = lease.conn.search(&[imap::Token::Raw("ALL".into())]).await?;
         if !uids.is_empty() {
@@ -866,8 +1059,13 @@ impl MailService {
         compose::send(&account, &self.credential(&account).await?, &built).await?;
         let mut warning = None;
         // Gmail et Outlook rangent eux-mêmes la copie envoyée.
-        let automatic = account.imap.host == "imap.gmail.com" || account.imap.host.ends_with("office365.com");
-        if !automatic && let Err(e) = self.append(&account.id, Role::Sent, "(\\Seen)", &built.raw).await {
+        let automatic =
+            account.imap.host == "imap.gmail.com" || account.imap.host.ends_with("office365.com");
+        if !automatic
+            && let Err(e) = self
+                .append(&account.id, Role::Sent, "(\\Seen)", &built.raw)
+                .await
+        {
             warning = Some(format!("Message envoyé, mais non copié dans Envoyés : {e}"));
         }
         if let Some(r) = &d.replied {
@@ -893,17 +1091,26 @@ impl MailService {
             .and_then(|m| m.message_id().map(str::to_string))
             .unwrap_or_default();
         lease.conn.select(&folder).await?;
-        let q = imap::Token::Raw(format!("HEADER MESSAGE-ID \"{}\"", id.replace(['"', '\\'], "")));
+        let q = imap::Token::Raw(format!(
+            "HEADER MESSAGE-ID \"{}\"",
+            id.replace(['"', '\\'], "")
+        ));
         let uid = lease.conn.search(&[q]).await?.first().copied().unwrap_or(0);
         lease.done();
-        Ok(MsgRef { account: account.into(), folder, uid })
+        Ok(MsgRef {
+            account: account.into(),
+            folder,
+            uid,
+        })
     }
 
     /// Enregistre le brouillon sur le serveur et remplace la version précédente.
     pub async fn save_draft(&self, d: &Draft, files: Vec<File>) -> Result<MsgRef> {
         let account = self.config.account(&d.account)?;
         let built = compose::build(&account, d, self.files(d, files).await?, false)?;
-        let saved = self.append(&account.id, Role::Drafts, "(\\Draft \\Seen)", &built.raw).await?;
+        let saved = self
+            .append(&account.id, Role::Drafts, "(\\Draft \\Seen)", &built.raw)
+            .await?;
         if let Some(old) = &d.draft {
             let _ = self.purge(std::slice::from_ref(old)).await;
         }
@@ -917,7 +1124,11 @@ impl MailService {
         let rules = self.config.get().rules;
         let mut kept = vec![];
         for mut row in rows {
-            let at = [MsgRef { account: row.account.clone(), folder: row.folder.clone(), uid: row.uid }];
+            let at = [MsgRef {
+                account: row.account.clone(),
+                folder: row.folder.clone(),
+                uid: row.uid,
+            }];
             let mut moved = false;
             for action in rules::evaluate(&rules, &row) {
                 match action {
@@ -951,13 +1162,22 @@ impl MailService {
 
     /// Nouveaux messages de la boîte de réception au-dessus de `after`, règles appliquées.
     pub async fn arrivals(&self, account: &str, after: u32) -> Result<(u32, Vec<Row>)> {
-        let source = Source { account: account.into(), folder: "INBOX".into() };
+        let source = Source {
+            account: account.into(),
+            folder: "INBOX".into(),
+        };
         let mut lease = self.lease(account, Some("INBOX")).await?;
         lease.conn.select("INBOX").await?;
         let q = imap::Token::Raw(format!("UID {}:*", after.saturating_add(1)));
         // « n:* » renvoie toujours au moins le dernier message, même plus ancien.
-        let uids: Vec<u32> =
-            lease.conn.search(&[q]).await?.into_iter().filter(|u| *u > after).take(200).collect();
+        let uids: Vec<u32> = lease
+            .conn
+            .search(&[q])
+            .await?
+            .into_iter()
+            .filter(|u| *u > after)
+            .take(200)
+            .collect();
         let rows = imap::rows(&lease.conn.fetch(&uids, mime::ROW_QUERY).await?, &source);
         lease.done();
         let top = uids.first().copied().unwrap_or(after);
@@ -966,6 +1186,33 @@ impl MailService {
     }
 
     // ---- Export ------------------------------------------------------------------------
+
+    /// Envoie l'export à sa propre adresse. Le fichier est chiffré avant de partir : le serveur
+    /// de messagerie n'en voit pas le contenu.
+    pub async fn mail_export(&self, account: &str, password: &str) -> Result<Option<String>> {
+        let data = self.export(password)?;
+        let a = self.config.account(account)?;
+        let draft = Draft {
+            account: a.id.clone(),
+            from: a.email.clone(),
+            to: vec![Person {
+                name: a.name,
+                email: a.email,
+            }],
+            subject: "Mes comptes Pocket Mail".into(),
+            html: "<p>Enregistrez la pièce jointe sur le nouvel appareil, puis importez-la dans \
+                   Pocket Mail avec le mot de passe choisi à l'export.</p>\
+                   <p>Supprimez ce message ensuite.</p>"
+                .into(),
+            ..Default::default()
+        };
+        let file = File {
+            name: "mes-comptes.pocketmail".into(),
+            mime: "application/octet-stream".into(),
+            data,
+        };
+        self.send(&draft, vec![file]).await
+    }
 
     pub fn export(&self, password: &str) -> Result<Vec<u8>> {
         let mut config = self.config.get();
@@ -989,7 +1236,11 @@ impl MailService {
     /// Renvoie le nombre de comptes ajoutés.
     pub fn import(&self, data: &[u8], password: &str) -> Result<usize> {
         let bundle = backup::open(data, password)?;
-        let Config { accounts, mut settings, rules } = bundle.config;
+        let Config {
+            accounts,
+            mut settings,
+            rules,
+        } = bundle.config;
         // L'accès d'une IA se redonne explicitement sur chaque PC.
         settings.mcp = McpSettings::default();
         for a in &accounts {
@@ -997,9 +1248,17 @@ impl MailService {
             tls::check(&a.smtp)?;
         }
         rules.iter().try_for_each(Rule::validate)?;
-        let present: Vec<String> = self.config.get().accounts.iter().map(|a| a.email.to_lowercase()).collect();
-        let fresh: Vec<Account> =
-            accounts.into_iter().filter(|a| !present.contains(&a.email.to_lowercase())).collect();
+        let present: Vec<String> = self
+            .config
+            .get()
+            .accounts
+            .iter()
+            .map(|a| a.email.to_lowercase())
+            .collect();
+        let fresh: Vec<Account> = accounts
+            .into_iter()
+            .filter(|a| !present.contains(&a.email.to_lowercase()))
+            .collect();
         for (key, value) in &bundle.secrets {
             if key == GOOGLE_SECRET || fresh.iter().any(|a| secret_key(&a.id) == *key) {
                 self.secrets.set(key, value)?;
@@ -1047,7 +1306,10 @@ impl Filter {
                     .map_err(|_| Error::invalid("Expression régulière invalide."))?,
             ),
         };
-        Ok(Self { regex, attachments: q.attachments })
+        Ok(Self {
+            regex,
+            attachments: q.attachments,
+        })
     }
 
     fn keep(&self, r: &Row) -> bool {

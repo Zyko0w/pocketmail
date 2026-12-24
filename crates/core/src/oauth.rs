@@ -66,7 +66,13 @@ fn challenge(verifier: &str) -> String {
     BASE64_URL_SAFE_NO_PAD.encode(Sha256::digest(verifier))
 }
 
-fn auth_url(client: &Client, email: &str, redirect: &str, state: &str, verifier: &str) -> Result<Url> {
+fn auth_url(
+    client: &Client,
+    email: &str,
+    redirect: &str,
+    state: &str,
+    verifier: &str,
+) -> Result<Url> {
     let ep = endpoints(client.kind)?;
     let mut url = Url::parse(ep.auth).map_err(|e| Error::invalid(e.to_string()))?;
     url.query_pairs_mut()
@@ -79,7 +85,9 @@ fn auth_url(client: &Client, email: &str, redirect: &str, state: &str, verifier:
         .append_pair("code_challenge_method", "S256")
         .append_pair("login_hint", email);
     if client.kind == AuthKind::Google {
-        url.query_pairs_mut().append_pair("access_type", "offline").append_pair("prompt", "consent");
+        url.query_pairs_mut()
+            .append_pair("access_type", "offline")
+            .append_pair("prompt", "consent");
     }
     Ok(url)
 }
@@ -119,7 +127,10 @@ async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
     loop {
         let (stream, _) = listener.accept().await?;
         // Le navigateur peut demander /favicon.ico : on ignore tout sauf la bonne réponse.
-        if let Ok(Some(result)) = timeout(Duration::from_secs(5), callback(stream, state)).await.unwrap_or(Ok(None)) {
+        if let Ok(Some(result)) = timeout(Duration::from_secs(5), callback(stream, state))
+            .await
+            .unwrap_or(Ok(None))
+        {
             return result;
         }
     }
@@ -129,12 +140,23 @@ async fn callback(mut stream: TcpStream, state: &str) -> std::io::Result<Option<
     let mut line = String::new();
     {
         use tokio::io::AsyncReadExt;
-        BufReader::new((&mut stream).take(8192)).read_line(&mut line).await?;
+        BufReader::new((&mut stream).take(8192))
+            .read_line(&mut line)
+            .await?;
     }
-    let outcome = line.split(' ').nth(1).and_then(|path| parse_callback(path, state));
+    let outcome = line
+        .split(' ')
+        .nth(1)
+        .and_then(|path| parse_callback(path, state));
     let (status, text) = match &outcome {
-        Some(Ok(_)) => ("200 OK", "Compte connecté. Vous pouvez fermer cet onglet et revenir à Pocket Mail."),
-        Some(Err(_)) => ("200 OK", "Connexion annulée. Revenez à Pocket Mail pour réessayer."),
+        Some(Ok(_)) => (
+            "200 OK",
+            "Compte connecté. Vous pouvez fermer cet onglet et revenir à Pocket Mail.",
+        ),
+        Some(Err(_)) => (
+            "200 OK",
+            "Connexion annulée. Revenez à Pocket Mail pour réessayer.",
+        ),
         None => ("404 Not Found", ""),
     };
     let body = format!(
@@ -155,7 +177,11 @@ async fn callback(mut stream: TcpStream, state: &str) -> std::io::Result<Option<
 
 fn parse_callback(path: &str, state: &str) -> Option<Result<String>> {
     let url = Url::parse("http://localhost").ok()?.join(path).ok()?;
-    let get = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
+    let get = |k: &str| {
+        url.query_pairs()
+            .find(|(n, _)| n == k)
+            .map(|(_, v)| v.into_owned())
+    };
     if get("state")? != state {
         return None;
     }
@@ -166,7 +192,12 @@ fn parse_callback(path: &str, state: &str) -> Option<Result<String>> {
 }
 
 pub async fn refresh(http: &reqwest::Client, client: &Client, token: &str) -> Result<Tokens> {
-    request(http, client, &mut vec![("grant_type", "refresh_token"), ("refresh_token", token)]).await
+    request(
+        http,
+        client,
+        &mut vec![("grant_type", "refresh_token"), ("refresh_token", token)],
+    )
+    .await
 }
 
 async fn request<'a>(
@@ -198,8 +229,16 @@ async fn request<'a>(
     if failure.error == "invalid_grant" {
         return Err(Error::NeedsReauth);
     }
-    let first = failure.error_description.lines().next().unwrap_or_default().to_string();
-    Err(Error::invalid(format!("Connexion refusée ({}). {first}", failure.error)))
+    let first = failure
+        .error_description
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    Err(Error::invalid(format!(
+        "Connexion refusée ({}). {first}",
+        failure.error
+    )))
 }
 
 #[cfg(test)]
@@ -222,6 +261,11 @@ mod tests {
 
     #[test]
     fn callback_with_right_state_returns_code() {
-        assert_eq!(parse_callback("/?state=ok&code=4%2Fabc", "ok").unwrap().unwrap(), "4/abc");
+        assert_eq!(
+            parse_callback("/?state=ok&code=4%2Fabc", "ok")
+                .unwrap()
+                .unwrap(),
+            "4/abc"
+        );
     }
 }

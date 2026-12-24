@@ -54,9 +54,22 @@ fn references(m: &Message<'_>) -> Vec<String> {
 /// Mots-clés posés par d'autres logiciels, sans intérêt pour l'utilisateur.
 fn is_noise(tag: &str) -> bool {
     let t = tag.to_ascii_lowercase();
-    ["$mdnsent", "$forwarded", "forwarded", "nonjunk", "$notjunk", "junk", "$junk", "$submitted",
-        "$notphishing", "$phishing", "notjunk", "receiptchecked", "$x-me-annot-2"]
-        .contains(&t.as_str())
+    [
+        "$mdnsent",
+        "$forwarded",
+        "forwarded",
+        "nonjunk",
+        "$notjunk",
+        "junk",
+        "$junk",
+        "$submitted",
+        "$notphishing",
+        "$phishing",
+        "notjunk",
+        "receiptchecked",
+        "$x-me-annot-2",
+    ]
+    .contains(&t.as_str())
 }
 
 pub fn set_flags<'a>(row: &mut Row, flags: impl Iterator<Item = Flag<'a>>) {
@@ -160,8 +173,10 @@ impl Loaded {
     }
 
     pub fn view(&self, allow_remote: bool) -> MessageView {
-        let clean =
-            self.html.as_ref().map(|h| sanitize::for_reading(h, self.cids.clone(), allow_remote));
+        let clean = self
+            .html
+            .as_ref()
+            .map(|h| sanitize::for_reading(h, self.cids.clone(), allow_remote));
         let text = match &self.html {
             Some(h) if self.text.trim().is_empty() => sanitize::to_text(h),
             _ => self.text.clone(),
@@ -205,7 +220,9 @@ impl Loaded {
     }
 
     fn add_body(&mut self, part: &MessagePart<'_>) {
-        let Some(t) = part.text_contents() else { return };
+        let Some(t) = part.text_contents() else {
+            return;
+        };
         if part.is_text_html() {
             self.html.get_or_insert_default().push_str(t);
         } else {
@@ -217,8 +234,13 @@ impl Loaded {
     }
 
     fn add_cid(&mut self, cid: &str, mime: &str, data: &[u8]) {
-        let uri = format!("data:{};base64,{}", mime.to_lowercase(), BASE64_STANDARD.encode(data));
-        self.cids.insert(cid.trim_matches(['<', '>']).to_string(), uri);
+        let uri = format!(
+            "data:{};base64,{}",
+            mime.to_lowercase(),
+            BASE64_STANDARD.encode(data)
+        );
+        self.cids
+            .insert(cid.trim_matches(['<', '>']).to_string(), uri);
     }
 
     /// Une image citée dans le HTML n'est pas une pièce jointe à présenter.
@@ -256,19 +278,28 @@ pub fn full(row: Row, raw: Vec<u8>) -> Option<Loaded> {
         out.add_body(p);
     }
     for &i in &m.attachments {
-        let Some(p) = m.parts.get(i as usize) else { continue };
+        let Some(p) = m.parts.get(i as usize) else {
+            continue;
+        };
         let mime = mime_of(p);
-        let cid = p.content_id().map(|c| c.trim_matches(['<', '>']).to_string());
+        let cid = p
+            .content_id()
+            .map(|c| c.trim_matches(['<', '>']).to_string());
         let used = cid.as_ref().is_some_and(|c| {
-            out.html.as_ref().is_some_and(|h| h.contains(&format!("cid:{c}")))
+            out.html
+                .as_ref()
+                .is_some_and(|h| h.contains(&format!("cid:{c}")))
         });
-        if let Some(cid) = cid.filter(|_| used && mime.starts_with("image/") && p.len() <= MAX_INLINE) {
+        if let Some(cid) =
+            cid.filter(|_| used && mime.starts_with("image/") && p.len() <= MAX_INLINE)
+        {
             out.add_cid(&cid, &mime, p.contents());
         }
-        let name = p
-            .attachment_name()
-            .map(str::to_string)
-            .or_else(|| p.message().and_then(|m| m.subject()).map(|s| format!("{s}.eml")));
+        let name = p.attachment_name().map(str::to_string).or_else(|| {
+            p.message()
+                .and_then(|m| m.subject())
+                .map(|s| format!("{s}.eml"))
+        });
         out.attachments.push(Attachment {
             part: format!("p{i}"),
             name: name.unwrap_or_else(|| format!("piece-jointe-{i}")),
@@ -305,7 +336,10 @@ impl Leaf {
 }
 
 pub fn section(path: &[u32]) -> String {
-    path.iter().map(u32::to_string).collect::<Vec<_>>().join(".")
+    path.iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(".")
 }
 
 /// Feuilles d'un message multipart, ou `None` si le message n'a qu'une partie.
@@ -334,7 +368,11 @@ fn walk(bs: &BodyStructure<'_>, path: &mut Vec<u32>, out: &mut Vec<Leaf>) {
         BodyStructure::Multipart { .. } => return,
     };
     let param = |params: &async_imap::imap_proto::BodyParams<'_>, key: &str| {
-        params.as_ref()?.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)).map(|(_, v)| decode(v))
+        params
+            .as_ref()?
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case(key))
+            .map(|(_, v)| decode(v))
     };
     let disposition = common.disposition.as_ref();
     let attached = disposition.is_some_and(|d| d.ty.eq_ignore_ascii_case("attachment"));
@@ -348,7 +386,10 @@ fn walk(bs: &BodyStructure<'_>, path: &mut Vec<u32>, out: &mut Vec<Leaf>) {
         mime,
         size: other.octets,
         name,
-        cid: other.id.as_ref().map(|c| c.trim_matches(['<', '>']).to_string()),
+        cid: other
+            .id
+            .as_ref()
+            .map(|c| c.trim_matches(['<', '>']).to_string()),
     });
 }
 
@@ -373,7 +414,10 @@ fn assemble(mime: &[u8], body: &[u8]) -> Vec<u8> {
 
 /// Extrait et décode une partie reçue avec sa section `MIME`.
 pub fn part(f: &Fetch, path: &[u32]) -> Option<Vec<u8>> {
-    let mime = f.section(&SectionPath::Part(path.to_vec(), Some(MessageSection::Mime)))?;
+    let mime = f.section(&SectionPath::Part(
+        path.to_vec(),
+        Some(MessageSection::Mime),
+    ))?;
     let body = f.section(&SectionPath::Part(path.to_vec(), None))?;
     let raw = assemble(mime, body);
     let m = MessageParser::default().parse(&raw)?;
@@ -394,7 +438,10 @@ pub fn partial(row: Row, f: &Fetch, leaves: Vec<Leaf>) -> Option<Loaded> {
         if !leaf.body {
             continue;
         }
-        let mime = f.section(&SectionPath::Part(leaf.path.clone(), Some(MessageSection::Mime)))?;
+        let mime = f.section(&SectionPath::Part(
+            leaf.path.clone(),
+            Some(MessageSection::Mime),
+        ))?;
         let body = f.section(&SectionPath::Part(leaf.path.clone(), None))?;
         let raw = assemble(mime, body);
         if let Some(m) = MessageParser::default().parse(&raw)
@@ -405,16 +452,21 @@ pub fn partial(row: Row, f: &Fetch, leaves: Vec<Leaf>) -> Option<Loaded> {
     }
     for (i, leaf) in leaves.into_iter().enumerate().filter(|(_, l)| !l.body) {
         let used = leaf.cid.as_ref().is_some_and(|c| {
-            out.html.as_ref().is_some_and(|h| h.contains(&format!("cid:{c}")))
+            out.html
+                .as_ref()
+                .is_some_and(|h| h.contains(&format!("cid:{c}")))
         });
-        if used && leaf.needed()
+        if used
+            && leaf.needed()
             && let (Some(cid), Some(data)) = (&leaf.cid, part(f, &leaf.path))
         {
             out.add_cid(cid, &leaf.mime, &data);
         }
         out.attachments.push(Attachment {
             part: leaf.section(),
-            name: leaf.name.unwrap_or_else(|| format!("piece-jointe-{}", i + 1)),
+            name: leaf
+                .name
+                .unwrap_or_else(|| format!("piece-jointe-{}", i + 1)),
             // Taille encodée en base64 → taille réelle approchée.
             size: leaf.size / 4 * 3,
             mime: leaf.mime,
@@ -441,8 +493,9 @@ fn unsubscribe(m: &Message<'_>) -> Option<Unsubscribe> {
 /// Verdict DMARC du premier `Authentication-Results`, celui ajouté par notre propre serveur.
 /// Les suivants peuvent avoir été écrits par l'expéditeur.
 fn dmarc(m: &Message<'_>) -> Option<String> {
-    let (_, raw) =
-        m.headers_raw().find(|(n, _)| n.eq_ignore_ascii_case("Authentication-Results"))?;
+    let (_, raw) = m
+        .headers_raw()
+        .find(|(n, _)| n.eq_ignore_ascii_case("Authentication-Results"))?;
     let low = raw.to_ascii_lowercase();
     let v = low.split("dmarc=").nth(1)?;
     Some(v.chars().take_while(char::is_ascii_alphabetic).collect())
@@ -456,14 +509,20 @@ mod tests {
     const RAW: &str = "Authentication-Results: mx; spf=pass; dmarc=fail (p=none)\r\nAuthentication-Results: evil; dmarc=pass\r\nFrom: =?UTF-8?Q?H=C3=A9l=C3=A8ne?= <h@x.fr>\r\nTo: a@b.c\r\nSubject: =?UTF-8?B?w4l0w6k=?=\r\nMessage-ID: <1@x>\r\nReferences: <0@x>\r\nList-Unsubscribe: <mailto:u@x.fr>, <https://x.fr/u>\r\nContent-Type: multipart/mixed; boundary=B\r\n\r\n--B\r\nContent-Type: multipart/related; boundary=C\r\n\r\n--C\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Bonjour</p><img src=\"cid:i1\">\r\n--C\r\nContent-Type: image/png\r\nContent-ID: <i1>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0=\r\n--C--\r\n--B\r\nContent-Type: application/pdf; name=\"f.pdf\"\r\nContent-Disposition: attachment; filename=\"f.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n--B--\r\n";
 
     fn load() -> Loaded {
-        let s = Source { account: "a".into(), folder: "INBOX".into() };
+        let s = Source {
+            account: "a".into(),
+            folder: "INBOX".into(),
+        };
         full(empty_row(&s, 1), RAW.as_bytes().to_vec()).unwrap()
     }
 
     #[test]
     fn headers_are_decoded() {
         let v = load().view(false);
-        assert_eq!((v.row.from.name.as_str(), v.row.subject.as_str()), ("Hélène", "Été"));
+        assert_eq!(
+            (v.row.from.name.as_str(), v.row.subject.as_str()),
+            ("Hélène", "Été")
+        );
         assert_eq!(v.row.references, ["0@x"]);
         assert_eq!(v.unsubscribe.unwrap().url.unwrap(), "https://x.fr/u");
     }

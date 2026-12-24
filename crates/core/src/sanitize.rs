@@ -34,8 +34,19 @@ fn base<'a>() -> Builder<'a> {
     let mut b = Builder::default();
     b.add_tags(["center", "font", "u", "big", "tt"])
         .add_generic_attributes([
-            "style", "align", "valign", "bgcolor", "width", "height", "border", "cellpadding",
-            "cellspacing", "color", "face", "size", "dir",
+            "style",
+            "align",
+            "valign",
+            "bgcolor",
+            "width",
+            "height",
+            "border",
+            "cellpadding",
+            "cellspacing",
+            "color",
+            "face",
+            "size",
+            "dir",
         ])
         .add_tag_attributes("img", ["src", "alt"])
         .url_schemes(["http", "https", "mailto", "tel", "cid", "data"].into())
@@ -66,7 +77,9 @@ pub fn for_reading(html: &str, cids: HashMap<String, String>, allow_remote: bool
                     // Jamais de requête en clair, même pour une image autorisée.
                     let v = value.trim();
                     return Some(match v.get(..5) {
-                        Some(p) if p.eq_ignore_ascii_case("http:") => format!("https:{}", &v[5..]).into(),
+                        Some(p) if p.eq_ignore_ascii_case("http:") => {
+                            format!("https:{}", &v[5..]).into()
+                        }
                         _ => Cow::Owned(v.to_string()),
                     });
                 }
@@ -95,9 +108,24 @@ pub fn for_compose(html: &str) -> String {
     let mut b = base();
     b.filter_style_properties(
         [
-            "color", "background-color", "font-weight", "font-style", "font-size", "font-family",
-            "text-decoration", "text-align", "line-height", "padding", "padding-left",
-            "border", "border-left", "border-collapse", "width", "max-width", "margin", "margin-left",
+            "color",
+            "background-color",
+            "font-weight",
+            "font-style",
+            "font-size",
+            "font-family",
+            "text-decoration",
+            "text-align",
+            "line-height",
+            "padding",
+            "padding-left",
+            "border",
+            "border-left",
+            "border-collapse",
+            "width",
+            "max-width",
+            "margin",
+            "margin-left",
         ]
         .into(),
     )
@@ -138,28 +166,41 @@ mod tests {
             r#"<script>x()</script><img src=x onerror=x()><a href="javascript:x()">a</a><iframe src="https://e"></iframe><form action="https://e"><input></form><svg onload=x()></svg><meta http-equiv=refresh content="0;url=https://e">"#,
             true,
         );
-        for bad in ["script", "onerror", "onload", "iframe", "<form", "<input", "<meta", "svg"] {
+        for bad in [
+            "script", "onerror", "onload", "iframe", "<form", "<input", "<meta", "svg",
+        ] {
             assert!(!c.html.contains(bad), "{bad} dans {}", c.html);
         }
     }
 
     #[test]
     fn remote_images_are_blocked_and_counted() {
-        let c = read(r#"<img src="https://t.co/p.gif"><td background="//x/y"><div style="background:url(https://z)">"#, false);
+        let c = read(
+            r#"<img src="https://t.co/p.gif"><td background="//x/y"><div style="background:url(https://z)">"#,
+            false,
+        );
         assert!(!c.html.contains("t.co"));
         assert!(c.blocked >= 2);
     }
 
     #[test]
     fn remote_images_load_when_allowed() {
-        assert!(read(r#"<img src="https://t.co/p.gif">"#, true).html.contains("t.co"));
+        assert!(
+            read(r#"<img src="https://t.co/p.gif">"#, true)
+                .html
+                .contains("t.co")
+        );
     }
 
     #[test]
     fn inline_image_is_embedded() {
         let c = for_reading(
             r#"<img src="cid:logo@x">"#,
-            [("logo@x".to_string(), "data:image/png;base64,AA==".to_string())].into(),
+            [(
+                "logo@x".to_string(),
+                "data:image/png;base64,AA==".to_string(),
+            )]
+            .into(),
             false,
         );
         assert!(c.html.contains("data:image/png"));
@@ -168,12 +209,18 @@ mod tests {
 
     #[test]
     fn svg_data_uri_is_refused() {
-        assert!(!read(r#"<img src="data:image/svg+xml;base64,AA==">"#, true).html.contains("svg"));
+        assert!(
+            !read(r#"<img src="data:image/svg+xml;base64,AA==">"#, true)
+                .html
+                .contains("svg")
+        );
     }
 
     #[test]
     fn quoted_html_cannot_overlay_the_app() {
-        let h = for_compose(r#"<style>*{display:none}</style><p class=app style="position:fixed;color:red">a</p>"#);
+        let h = for_compose(
+            r#"<style>*{display:none}</style><p class=app style="position:fixed;color:red">a</p>"#,
+        );
         assert!(!h.contains("position") && !h.contains("display") && !h.contains("class"));
         assert!(h.contains("color"));
     }

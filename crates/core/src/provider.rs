@@ -53,8 +53,17 @@ const PRESETS: &[Preset] = &[
     Preset {
         name: "Outlook",
         domains: &[
-            "outlook.com", "outlook.fr", "hotmail.com", "hotmail.fr", "live.com", "live.fr",
-            "msn.com", "hotmail.co.uk", "outlook.be", "hotmail.be", "live.be",
+            "outlook.com",
+            "outlook.fr",
+            "hotmail.com",
+            "hotmail.fr",
+            "live.com",
+            "live.fr",
+            "msn.com",
+            "hotmail.co.uk",
+            "outlook.be",
+            "hotmail.be",
+            "live.be",
         ],
         imap: ("outlook.office365.com", 993, Tls),
         smtp: ("smtp-mail.outlook.com", 587, Starttls),
@@ -64,7 +73,14 @@ const PRESETS: &[Preset] = &[
     },
     Preset {
         name: "Yahoo",
-        domains: &["yahoo.com", "yahoo.fr", "ymail.com", "rocketmail.com", "yahoo.co.uk", "yahoo.be"],
+        domains: &[
+            "yahoo.com",
+            "yahoo.fr",
+            "ymail.com",
+            "rocketmail.com",
+            "yahoo.co.uk",
+            "yahoo.be",
+        ],
         imap: ("imap.mail.yahoo.com", 993, Tls),
         smtp: ("smtp.mail.yahoo.com", 465, Tls),
         auth: &[Password],
@@ -155,7 +171,11 @@ const PRESETS: &[Preset] = &[
 ];
 
 fn server((host, port, security): (&str, u16, Security)) -> Server {
-    Server { host: host.into(), port, security }
+    Server {
+        host: host.into(),
+        port,
+        security,
+    }
 }
 
 pub fn domain_of(email: &str) -> Result<String> {
@@ -170,16 +190,19 @@ pub fn domain_of(email: &str) -> Result<String> {
 
 pub fn preset(email: &str) -> Result<Option<Provider>> {
     let domain = domain_of(email)?;
-    Ok(PRESETS.iter().find(|p| p.domains.contains(&domain.as_str())).map(|p| Provider {
-        name: p.name.into(),
-        imap: server(p.imap),
-        smtp: server(p.smtp),
-        username: email.trim().into(),
-        auth: p.auth.to_vec(),
-        hint: p.hint.into(),
-        help_url: p.help.map(Into::into),
-        certain: true,
-    }))
+    Ok(PRESETS
+        .iter()
+        .find(|p| p.domains.contains(&domain.as_str()))
+        .map(|p| Provider {
+            name: p.name.into(),
+            imap: server(p.imap),
+            smtp: server(p.smtp),
+            username: email.trim().into(),
+            auth: p.auth.to_vec(),
+            hint: p.hint.into(),
+            help_url: p.help.map(Into::into),
+            certain: true,
+        }))
 }
 
 /// Trouve les serveurs d'une adresse. Seul le nom de domaine quitte la machine.
@@ -301,7 +324,11 @@ fn parse_ispdb(xml: &str, email: &str) -> Option<Provider> {
         name: if name.is_empty() { domain.into() } else { name },
         imap,
         smtp: smtp?,
-        username: if user.is_empty() { email.trim().into() } else { user },
+        username: if user.is_empty() {
+            email.trim().into()
+        } else {
+            user
+        },
         auth,
         hint: String::new(),
         help_url: None,
@@ -325,19 +352,36 @@ mod tests {
     #[test]
     fn ispdb_skips_cleartext_and_expands_placeholders() {
         let p = parse_ispdb(XML, "jean@x.fr").unwrap();
-        assert_eq!(p.imap, Server { host: "imap.x.fr".into(), port: 993, security: Tls });
+        assert_eq!(
+            p.imap,
+            Server {
+                host: "imap.x.fr".into(),
+                port: 993,
+                security: Tls
+            }
+        );
         assert_eq!((p.username.as_str(), p.name.as_str()), ("jean", "X Mail"));
         assert_eq!(p.smtp.security, Starttls);
     }
 
     #[test]
     fn known_domain_uses_preset() {
-        assert_eq!(preset("A@Yahoo.fr").unwrap().unwrap().imap.host, "imap.mail.yahoo.com");
+        assert_eq!(
+            preset("A@Yahoo.fr").unwrap().unwrap().imap.host,
+            "imap.mail.yahoo.com"
+        );
     }
 
     #[test]
     fn hostile_domains_are_refused() {
-        for bad in ["a@", "@x.fr", "a@x", "a@x.fr/../evil", "a@127.0.0.1", "sans-arobase"] {
+        for bad in [
+            "a@",
+            "@x.fr",
+            "a@x",
+            "a@x.fr/../evil",
+            "a@127.0.0.1",
+            "sans-arobase",
+        ] {
             assert!(domain_of(bad).is_err(), "{bad}");
         }
     }

@@ -1,0 +1,70 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run check
+      - run: npm test
+      - run: cargo fmt --all --check
+      - run: cargo clippy -p pocketmail-core --all-targets --locked -- -D warnings
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dovecot-imapd
+      # Contre un vrai serveur IMAP : l'installation du paquet lance un service, à arrêter avant.
+      - name: Tests du cœur
+        run: |
+          sudo systemctl stop dovecot || true
+          sudo chmod 755 "$RUNNER_TEMP"
+          sudo crates/core/tests/dovecot.sh start "$RUNNER_TEMP/dovecot"
+          POCKETMAIL_LIVE=1 cargo test -p pocketmail-core --locked
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+      - run: npm ci
+      - run: npm run build
+      - run: cargo clippy -p pocketmail --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked
+      - run: npx tauri build -- --locked
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketMail-Windows
+          path: target/release/bundle/nsis/*.exe
+          if-no-files-found: error

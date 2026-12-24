@@ -1,0 +1,226 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import Icon from './lib/Icon.svelte'
+  import PeopleInput from './PeopleInput.svelte'
+  import { api, errorText, type Draft } from './lib/api'
+  import { escapeHtml, full_address, size, validEmail } from './lib/format'
+  import type { IconName } from './lib/icons'
+  import { store, type Compose } from './lib/store.svelte'
+
+  let { compose }: { compose: Compose } = $props()
+  const initial = untrack(() => compose)
+  let draft = $state<Draft>(structuredClone($state.snapshot(initial.draft) as Draft))
+  let files = $state.raw(initial.files)
+  let copies = $state(initial.draft.cc.length + initial.draft.bcc.length > 0)
+  let big = $state(false)
+  let busy = $state(false)
+  let saved = $state('')
+  let dirty = $state(false)
+  let dropping = $state(false)
+  let editor: HTMLDivElement | undefined = $state()
+  const inputs: (ReturnType<typeof PeopleInput> | undefined)[] = $state([])
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let saving: Promise<boolean> | null = null
+
+  const senders = $derived(store.accounts.filter((a) => a.enabled).flatMap((a) => [a.email, ...a.aliases].map((e) => ({ a, e }))))
+
+  function load (el: HTMLDivElement): () => void {
+    editor = el
+    void untrack(async () => {
+      el.innerHTML = await api.cleanHtml(draft.html)
+      if (draft.to.length) { el.focus(); getSelection()?.collapse(el, 0) }
+    })
+    return () => clearTimeout(timer)
+  }
+  function touch (): void {
+    dirty = true
+    clearTimeout(timer)
+    // Le brouillon part sur le serveur, jamais sur le disque.
+    timer = setTimeout(() => void save(), 8000)
+  }
+  function current (): Draft {
+    inputs.forEach((i) => i?.commit())
+    return { ...($state.snapshot(draft) as Draft), html: editor?.innerHTML ?? '' }
+  }
+  async function save (loud = false): Promise<boolean> {
+    if (busy) return false
+    clearTimeout(timer)
+    if (saving) await saving
+    dirty = false
+    saving = api.saveDraft(current(), files.map((f) => f.id)).then((at) => {
+      draft.draft = at
+      saved = `Brouillon enregistré à ${new Date().toLocaleTimeString('fr', { hour: '2-digit', minute: '2-digit' })}`
+      return true
+    }, (e: unknown) => {
+      dirty = true
+      saved = 'Brouillon non enregistré'
+      if (loud) store.toast(errorText(e), { bad: true })
+      return false
+    })
+    const ok = await saving
+    saving = null
+    return ok
+  }
+
+  async function send (): Promise<void> {
+    if (busy) return
+    const d = current()
+    const all = [...d.to, ...d.cc, ...d.bcc]
+    if (!all.length) return void store.toast('Ajoutez au moins un destinataire.', { bad: true })
+    const wrong = all.find((p) => !validEmail(p.email))
+    if (wrong) return void store.toast(`Adresse incorrecte : ${wrong.email}`, { bad: true })
+    if (!d.subject.trim() && await store.ask({ title: 'Envoyer sans objet ?', ok: 'Envoyer' }) === null) return
+    const written = (editor?.innerText ?? '').split(/a écrit :/)[0] ?? ''
+    if (/pi[èe]ces? jointes?|ci-joint|en pj\b/i.test(written) && !files.length && !d.forwarded.length &&
+      await store.ask({ title: 'Pièce jointe oubliée ?', text: 'Vous parlez d’une pièce jointe, mais il n’y en a pas.', ok: 'Envoyer quand même' }) === null) return
+    busy = true
+    clearTimeout(timer)
+    if (saving) await saving
+    if (!await store.send({ draft: { ...d, draft: ($state.snapshot(draft) as Draft).draft }, files })) busy = false
+  }
+
+  async function close (): Promise<void> {
+    if (dirty && !await save(true)) return
+    void api.releaseFiles(files.map((f) => f.id))
+    store.closeCompose()
+  }
+  async function discard (): Promise<void> {
+    if (await store.ask({ title: 'Jeter ce message ?', ok: 'Jeter', danger: true }) === null) return
+    busy = true
+    clearTimeout(timer)
+    if (saving) await saving
+    const at = draft.draft
+    if (at) await store.run(() => api.purge([$state.snapshot(at)]))
+    void api.releaseFiles(files.map((f) => f.id))
+    store.closeCompose()
+  }
+
+  async function attach (list: Iterable<File>): Promise<void> {
+    for (const f of list) await store.run(async () => { files = [...files, await api.addFile(f)] })
+    touch()
+  }
+  async function pick (): Promise<void> {
+    await store.run(async () => { files = [...files, ...await api.pickFiles()] })
+    touch()
+  }
+  async function paste (e: ClipboardEvent): Promise<void> {
+    const c = e.clipboardData
+    if (!c) return
+    e.preventDefault()
+    if (c.files.length) return attach(c.files)
+    const html = c.getData('text/html')
+    const clean = html ? await api.cleanHtml(html) : escapeHtml(c.getData('text/plain')).replaceAll('\n', '<br>')
+    document.execCommand('insertHTML', false, clean)
+  }
+
+  // `execCommand` est ancien mais reste l'éditeur natif de WebView2 : aucune bibliothèque à charger.
+  function format (cmd: string, value?: string): void { editor?.focus(); document.execCommand(cmd, false, value); touch() }
+  async function addLink (): Promise<void> {
+    const s = getSelection()
+    const range = s?.rangeCount ? s.getRangeAt(0) : null
+    const url = (await store.ask({ title: 'Adresse du lien', ok: 'Insérer', input: 'https://' }))?.trim()
+    if (!url || !/^https?:\/\/\S+$/i.test(url)) return
+    editor?.focus()
+    if (range) { s?.removeAllRanges(); s?.addRange(range) }
+    if (range?.collapsed) format('insertHTML', `<a href="${escapeHtml(url)}">${escapeHtml(url)}</a>`)
+    else format('createLink', url)
+  }
+  const TOOLS: [IconName, string, () => void][] = [
+    ['textB', 'Gras (Ctrl+B)', () => format('bold')], ['textI', 'Italique (Ctrl+I)', () => format('italic')],
+    ['textU', 'Souligné (Ctrl+U)', () => format('underline')], ['list', 'Liste', () => format('insertUnorderedList')],
+    ['quotes', 'Citation', () => format('formatBlock', 'blockquote')], ['link', 'Lien', () => void addLink()]
+  ]
+</script>
+
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<div class={['composer', big && 'big', dropping && 'dropping']} role="dialog" aria-label="Nouveau message" tabindex="-1"
+  onkeydown={(e) => {
+    if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); void send() }
+    if (e.ctrlKey && e.key === 's') { e.preventDefault(); void save(true) }
+    if (e.key === 'Escape') void close()
+  }}
+  ondragover={(e) => { if (e.dataTransfer?.types.includes('Files')) { e.preventDefault(); dropping = true } }} ondragleave={() => { dropping = false }}
+  ondrop={(e) => { e.preventDefault(); dropping = false; if (e.dataTransfer?.files.length) void attach(e.dataTransfer.files) }}>
+  <header>
+    <b class="truncate">{draft.subject || 'Nouveau message'}</b>
+    <span class="muted state" aria-live="polite">{saved}</span>
+    <button type="button" class="icon-btn" aria-label={big ? 'Réduire' : 'Agrandir'} title={big ? 'Réduire' : 'Agrandir'} onclick={() => { big = !big }}><Icon name="arrowsDownUp" /></button>
+    <button type="button" class="icon-btn" aria-label="Fermer et garder le brouillon" title="Fermer (le brouillon est gardé)" onclick={close}><Icon name="x" /></button>
+  </header>
+
+  <div class="fields" oninput={touch}>
+    {#if senders.length > 1}
+      <div class="line"><label for="from">De</label>
+        <select id="from" value={`${draft.account}\n${draft.from}`} disabled={!!draft.draft} title={draft.draft ? 'Le brouillon est déjà enregistré sur ce compte' : undefined}
+          onchange={(e) => { [draft.account = '', draft.from = ''] = e.currentTarget.value.split('\n') }}>
+          {#each senders as { a, e } (a.id + e)}<option value={`${a.id}\n${e}`}>{full_address({ name: a.name, email: e })}</option>{/each}
+        </select>
+      </div>
+    {/if}
+    <div class="to">
+      <PeopleInput bind:this={inputs[0]} bind:people={draft.to} label="À" focus={!draft.to.length} />
+      {#if !copies}<button type="button" class="cc" onclick={() => { copies = true }}>Cc Cci</button>{/if}
+    </div>
+    {#if copies}
+      <PeopleInput bind:this={inputs[1]} bind:people={draft.cc} label="Cc" />
+      <PeopleInput bind:this={inputs[2]} bind:people={draft.bcc} label="Cci" />
+    {/if}
+    <div class="line"><label for="subject">Objet</label><input id="subject" autocomplete="off" bind:value={draft.subject} /></div>
+  </div>
+
+  <div class="editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" tabindex="0" spellcheck="true" oninput={touch} onpaste={paste} {@attach load}></div>
+
+  {#if files.length || draft.forwarded.length}
+    <ul>
+      {#each files as f (f.id)}
+        <li><Icon name="paperclip" size={13} /> <span class="truncate">{f.name}</span> <small>{size(f.size)}</small>
+          <button type="button" class="icon-btn" aria-label="Retirer {f.name}" onclick={() => { files = files.filter((x) => x !== f); void api.releaseFiles([f.id]); touch() }}><Icon name="x" size={11} /></button></li>
+      {/each}
+      {#each draft.forwarded as f (f.part)}
+        <li><Icon name="paperclip" size={13} /> <span class="truncate">{f.name}</span>
+          <button type="button" class="icon-btn" aria-label="Retirer {f.name}" onclick={() => { draft.forwarded = draft.forwarded.filter((x) => x !== f); touch() }}><Icon name="x" size={11} /></button></li>
+      {/each}
+    </ul>
+  {/if}
+
+  <footer>
+    <button type="button" class="btn primary" title="Envoyer (Ctrl+Entrée)" disabled={busy} onclick={send}><Icon name="paperPlane" /> Envoyer</button>
+    <button type="button" class="icon-btn" title="Joindre un fichier" aria-label="Joindre un fichier" onclick={pick}><Icon name="paperclip" /></button>
+    <span class="sep"></span>
+    {#each TOOLS as [icon, name, run] (icon)}
+      <button type="button" class="icon-btn" title={name} aria-label={name} onpointerdown={(e) => e.preventDefault()} onclick={run}><Icon name={icon} /></button>
+    {/each}
+    <button type="button" class="icon-btn danger end" title="Jeter" aria-label="Jeter le message" disabled={busy} onclick={discard}><Icon name="trash" /></button>
+  </footer>
+</div>
+
+<style>
+  .composer { position: fixed; right: 20px; bottom: 20px; z-index: 40; display: flex; flex-direction: column; width: min(660px, calc(100% - 40px)); height: min(600px, calc(100% - 40px)); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); outline: 0; animation: pop 200ms var(--ease) backwards; }
+  .composer.big { left: 50%; right: auto; top: 24px; bottom: 24px; width: min(980px, calc(100% - 48px)); height: auto; translate: -50%; }
+  .composer.dropping { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  header { display: flex; align-items: center; gap: 6px; flex: none; height: 46px; padding: 0 8px 0 18px; border-bottom: 1px solid var(--border); }
+  header b { font-size: 13.5px; }
+  .state { margin-left: auto; font-size: 12px; white-space: nowrap; }
+  .fields { flex: none; }
+  .to { position: relative; }
+  .cc { position: absolute; right: 14px; top: 9px; border: 0; background: transparent; color: var(--text-dim); font-size: 12.5px; cursor: pointer; }
+  .cc:hover { color: var(--accent-text); }
+  .line { display: flex; align-items: center; gap: 6px; min-height: 42px; padding: 0 18px; border-bottom: 1px solid var(--line); }
+  .line label { width: 52px; color: var(--text-dim); font-size: 13px; }
+  .line input, .line select { flex: 1; min-width: 0; height: 30px; padding: 0; border: 0; outline: 0; background: transparent; }
+  .fields :focus-visible { outline: 0; }
+  .fields > *:focus-within { box-shadow: inset 2px 0 var(--accent); }
+  .editor { flex: 1; min-height: 80px; padding: 16px 18px; overflow-y: auto; outline: 0; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; }
+  .editor :global(p) { margin: 0 0 6px; }
+  .editor :global(a) { color: var(--accent-text); }
+  .editor :global(img) { max-width: 100%; }
+  .editor :global(blockquote) { margin: 10px 0; padding-left: 14px; border-left: 2px solid var(--border-strong); color: var(--text-muted); }
+  ul { display: flex; flex-wrap: wrap; gap: 6px; flex: none; max-height: 90px; margin: 0; padding: 8px 18px; overflow-y: auto; border-top: 1px solid var(--line); list-style: none; }
+  li { display: flex; align-items: center; gap: 7px; max-width: 280px; padding-left: 10px; border: 1px solid var(--border); border-radius: var(--radius); font-size: 12.5px; }
+  li .icon-btn { width: 26px; height: 26px; }
+  small { color: var(--text-dim); font: 500 11px/1 var(--mono); white-space: nowrap; }
+  footer { display: flex; align-items: center; gap: 2px; flex: none; padding: 10px 12px 10px 18px; border-top: 1px solid var(--border); }
+  footer .btn { margin-right: 6px; }
+  .sep { width: 1px; height: 20px; margin: 0 6px; background: var(--border); }
+  .end { margin-left: auto; }
+</style>

@@ -22,7 +22,12 @@ pub struct Weighted<K, V> {
 
 impl<K: Hash + Eq + Clone, V: Clone> Weighted<K, V> {
     pub fn new(max: usize) -> Self {
-        Self { map: HashMap::new(), order: VecDeque::new(), used: 0, max }
+        Self {
+            map: HashMap::new(),
+            order: VecDeque::new(),
+            used: 0,
+            max,
+        }
     }
 
     pub fn get(&mut self, k: &K) -> Option<V> {
@@ -50,7 +55,9 @@ impl<K: Hash + Eq + Clone, V: Clone> Weighted<K, V> {
         self.map.insert(k.clone(), (v, weight));
         self.order.push_back(k);
         while self.used > self.max {
-            let Some(old) = self.order.front().cloned() else { break };
+            let Some(old) = self.order.front().cloned() else {
+                break;
+            };
             self.remove(&old);
         }
     }
@@ -100,7 +107,9 @@ impl Folders {
         self.order.push_back(key.clone());
         let mut total: usize = self.map.values().map(|f| f.rows.len()).sum();
         while total > MAX_ROWS && self.order.len() > 1 {
-            let Some(old) = self.order.pop_front() else { break };
+            let Some(old) = self.order.pop_front() else {
+                break;
+            };
             total -= self.map.remove(&old).map_or(0, |f| f.rows.len());
         }
         self.map.entry(key.clone()).or_default()
@@ -124,7 +133,10 @@ impl FolderState {
     /// Aligne l'état sur ce qu'annonce le serveur au `SELECT`.
     pub fn sync(&mut self, validity: u32, uid_next: u32, exists: u32) {
         if self.validity != validity {
-            *self = Self { validity, ..Self::default() };
+            *self = Self {
+                validity,
+                ..Self::default()
+            };
         }
         if self.uid_next != uid_next || self.exists != exists {
             self.searches.clear();
@@ -152,7 +164,10 @@ mod tests {
         c.insert(2, 'b', 40);
         c.get(&1);
         c.insert(3, 'c', 40);
-        assert_eq!((c.get(&1), c.get(&2), c.get(&3)), (Some('a'), None, Some('c')));
+        assert_eq!(
+            (c.get(&1), c.get(&2), c.get(&3)),
+            (Some('a'), None, Some('c'))
+        );
         assert_eq!(c.used(), 80);
     }
 

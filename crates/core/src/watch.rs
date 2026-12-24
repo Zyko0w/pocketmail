@@ -22,7 +22,12 @@ pub enum Event {
     Arrived { account: String, rows: Vec<Row> },
     /// Le contenu de la boîte a changé (lecture ailleurs, suppression…).
     Changed { account: String },
-    Status { account: String, online: bool, code: Option<String>, message: Option<String> },
+    Status {
+        account: String,
+        online: bool,
+        code: Option<String>,
+        message: Option<String>,
+    },
 }
 
 /// Surveille un compte jusqu'à l'annulation de la tâche.
@@ -34,7 +39,10 @@ pub async fn watch(service: Arc<MailService>, account: String, tx: UnboundedSend
             Ok(()) => continue,
             Err(e) => e,
         };
-        let fatal = matches!(error, Error::NeedsReauth | Error::Auth { .. } | Error::NotFound(_));
+        let fatal = matches!(
+            error,
+            Error::NeedsReauth | Error::Auth { .. } | Error::NotFound(_)
+        );
         let status = Event::Status {
             account: account.clone(),
             online: false,
@@ -63,7 +71,12 @@ async fn session(
     // Au démarrage, l'existant n'est pas « nouveau » ; après une coupure, on rattrape.
     let mut seen = *last.get_or_insert(m.uid_next.unwrap_or(1).saturating_sub(1));
     *wait = Duration::from_secs(2);
-    let _ = tx.send(Event::Status { account: account.into(), online: true, code: None, message: None });
+    let _ = tx.send(Event::Status {
+        account: account.into(),
+        online: true,
+        code: None,
+        message: None,
+    });
     let idle = conn.caps.idle;
     let mut session = conn.session;
     loop {
@@ -72,7 +85,10 @@ async fn session(
         *last = Some(top);
         let rows: Vec<Row> = rows.into_iter().filter(|r| !r.seen).collect();
         if !rows.is_empty() {
-            let _ = tx.send(Event::Arrived { account: account.into(), rows });
+            let _ = tx.send(Event::Arrived {
+                account: account.into(),
+                rows,
+            });
         }
         if idle {
             let mut handle = session.idle();
@@ -83,12 +99,16 @@ async fn session(
             };
             session = timeout(Duration::from_secs(30), handle.done()).await??;
             if matches!(response, IdleResponse::NewData(_)) {
-                let _ = tx.send(Event::Changed { account: account.into() });
+                let _ = tx.send(Event::Changed {
+                    account: account.into(),
+                });
             }
         } else {
             sleep(POLL).await;
             timeout(Duration::from_secs(30), session.noop()).await??;
-            let _ = tx.send(Event::Changed { account: account.into() });
+            let _ = tx.send(Event::Changed {
+                account: account.into(),
+            });
         }
     }
 }

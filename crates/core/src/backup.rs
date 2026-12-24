@@ -55,7 +55,10 @@ pub fn seal(bundle: &Bundle, password: &str) -> Result<Vec<u8>> {
     let sealed = XChaCha20Poly1305::new(key.as_ref().into())
         .encrypt(
             XNonce::from_slice(&out[MAGIC.len() + SALT..HEADER]),
-            Payload { msg: &plain, aad: &out[..HEADER] },
+            Payload {
+                msg: &plain,
+                aad: &out[..HEADER],
+            },
         )
         .map_err(|_| Error::BadBackup)?;
     out.extend_from_slice(&sealed);
@@ -64,14 +67,19 @@ pub fn seal(bundle: &Bundle, password: &str) -> Result<Vec<u8>> {
 
 pub fn open(data: &[u8], password: &str) -> Result<Bundle> {
     if data.len() < HEADER || !data.starts_with(MAGIC) {
-        return Err(Error::invalid("Ce fichier n'est pas un export Pocket Mail."));
+        return Err(Error::invalid(
+            "Ce fichier n'est pas un export Pocket Mail.",
+        ));
     }
     let (header, body) = data.split_at(HEADER);
     let key = key(password, &header[MAGIC.len()..MAGIC.len() + SALT])?;
     let plain = XChaCha20Poly1305::new(key.as_ref().into())
         .decrypt(
             XNonce::from_slice(&header[MAGIC.len() + SALT..]),
-            Payload { msg: body, aad: header },
+            Payload {
+                msg: body,
+                aad: header,
+            },
         )
         .map_err(|_| Error::BadBackup)?;
     serde_json::from_slice(&Zeroizing::new(plain)).map_err(|_| Error::BadBackup)
@@ -92,7 +100,10 @@ mod tests {
     #[test]
     fn roundtrip_restores_secrets() {
         let sealed = seal(&bundle(), "correct horse").unwrap();
-        assert_eq!(open(&sealed, "correct horse").unwrap().secrets, bundle().secrets);
+        assert_eq!(
+            open(&sealed, "correct horse").unwrap().secrets,
+            bundle().secrets
+        );
     }
 
     #[test]
@@ -104,7 +115,10 @@ mod tests {
     #[test]
     fn wrong_password_is_rejected() {
         let sealed = seal(&bundle(), "correct horse").unwrap();
-        assert!(matches!(open(&sealed, "wrong horse!"), Err(Error::BadBackup)));
+        assert!(matches!(
+            open(&sealed, "wrong horse!"),
+            Err(Error::BadBackup)
+        ));
     }
 
     #[test]
@@ -113,7 +127,10 @@ mod tests {
         for i in [MAGIC.len(), HEADER - 1, HEADER, sealed.len() - 1] {
             let mut bad = sealed.clone();
             bad[i] ^= 1;
-            assert!(matches!(open(&bad, "correct horse"), Err(Error::BadBackup)), "octet {i}");
+            assert!(
+                matches!(open(&bad, "correct horse"), Err(Error::BadBackup)),
+                "octet {i}"
+            );
         }
     }
 

@@ -46,7 +46,10 @@ pub enum Action {
 impl Action {
     /// Une action qui déplace le message rend les suivantes impossibles.
     pub fn relocates(&self) -> bool {
-        matches!(self, Self::Move(_) | Self::Archive | Self::Trash | Self::Junk)
+        matches!(
+            self,
+            Self::Move(_) | Self::Archive | Self::Trash | Self::Junk
+        )
     }
 }
 
@@ -75,9 +78,12 @@ impl Condition {
     fn matches(&self, row: &Row) -> bool {
         let texts: Vec<String> = match self.field {
             Field::From => vec![format!("{} {}", row.from.name, row.from.email)],
-            Field::To => {
-                row.to.iter().chain(&row.cc).map(|p| format!("{} {}", p.name, p.email)).collect()
-            }
+            Field::To => row
+                .to
+                .iter()
+                .chain(&row.cc)
+                .map(|p| format!("{} {}", p.name, p.email))
+                .collect(),
             Field::Subject => vec![row.subject.clone()],
         };
         if self.op == Op::Regex {
@@ -93,9 +99,11 @@ impl Condition {
             Op::Is => match self.field {
                 // Une adresse se compare seule, sans le nom affiché que l'expéditeur choisit.
                 Field::From => row.from.email.eq_ignore_ascii_case(&needle),
-                Field::To => {
-                    row.to.iter().chain(&row.cc).any(|p| p.email.eq_ignore_ascii_case(&needle))
-                }
+                Field::To => row
+                    .to
+                    .iter()
+                    .chain(&row.cc)
+                    .any(|p| p.email.eq_ignore_ascii_case(&needle)),
                 Field::Subject => any(&|t| t == needle),
             },
             Op::Regex => false,
@@ -106,7 +114,9 @@ impl Condition {
 impl Rule {
     pub fn validate(&self) -> Result<()> {
         if self.conditions.is_empty() || self.actions.is_empty() {
-            return Err(Error::invalid("Une règle a besoin d'une condition et d'une action."));
+            return Err(Error::invalid(
+                "Une règle a besoin d'une condition et d'une action.",
+            ));
         }
         for c in &self.conditions {
             // Une valeur vide correspondrait à tous les messages.
@@ -163,7 +173,10 @@ pub(crate) mod tests {
             account: "a".into(),
             folder: "INBOX".into(),
             uid: 1,
-            from: Person { name: "Expéditeur".into(), email: from.into() },
+            from: Person {
+                name: "Expéditeur".into(),
+                email: from.into(),
+            },
             to: vec![],
             cc: vec![],
             subject: subject.into(),
@@ -188,7 +201,11 @@ pub(crate) mod tests {
             enabled: true,
             account: None,
             all: true,
-            conditions: vec![Condition { field, op, value: value.into() }],
+            conditions: vec![Condition {
+                field,
+                op,
+                value: value.into(),
+            }],
             actions,
         }
     }
@@ -209,20 +226,36 @@ pub(crate) mod tests {
 
     #[test]
     fn empty_value_is_refused() {
-        assert!(rule(Field::From, Op::Contains, " ", vec![Action::Trash]).validate().is_err());
+        assert!(
+            rule(Field::From, Op::Contains, " ", vec![Action::Trash])
+                .validate()
+                .is_err()
+        );
     }
 
     #[test]
     fn invalid_regex_is_refused() {
-        assert!(rule(Field::From, Op::Regex, "(", vec![Action::Trash]).validate().is_err());
+        assert!(
+            rule(Field::From, Op::Regex, "(", vec![Action::Trash])
+                .validate()
+                .is_err()
+        );
     }
 
     #[test]
     fn evaluation_stops_at_first_move_and_runs_it_last() {
         let rules = [
-            rule(Field::Subject, Op::Contains, "x", vec![Action::Archive, Action::MarkRead]),
+            rule(
+                Field::Subject,
+                Op::Contains,
+                "x",
+                vec![Action::Archive, Action::MarkRead],
+            ),
             rule(Field::Subject, Op::Contains, "x", vec![Action::Trash]),
         ];
-        assert_eq!(evaluate(&rules, &row("a@b.c", "x")), vec![Action::MarkRead, Action::Archive]);
+        assert_eq!(
+            evaluate(&rules, &row("a@b.c", "x")),
+            vec![Action::MarkRead, Action::Archive]
+        );
     }
 }

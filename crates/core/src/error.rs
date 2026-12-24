@@ -61,10 +61,14 @@ impl From<async_imap::error::Error> for Error {
         use async_imap::error::Error as E;
         match e {
             E::No(m) | E::Bad(m) => Self::Server(m),
-            E::Io(e) => Self::Connect { host: "le serveur".into(), reason: e.to_string() },
-            E::ConnectionLost => {
-                Self::Connect { host: "le serveur".into(), reason: "connexion perdue".into() }
-            }
+            E::Io(e) => Self::Connect {
+                host: "le serveur".into(),
+                reason: e.to_string(),
+            },
+            E::ConnectionLost => Self::Connect {
+                host: "le serveur".into(),
+                reason: "connexion perdue".into(),
+            },
             other => Self::Server(other.to_string()),
         }
     }
