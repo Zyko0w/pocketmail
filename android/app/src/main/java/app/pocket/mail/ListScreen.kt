@@ -32,6 +32,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -91,19 +93,37 @@ fun Welcome(s: State) = Column(
     Btn("Importer depuis mon PC", Modifier.fillMaxWidth(), Kind.Ghost, Icons.arrowsDownUp) { s.open(Screen.Settings) }
 }
 
+/** Actions sur un dossier, ouvertes par un appui long. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Folders(s: State, close: () -> Unit) = Column(
+private fun FolderSheet(s: State, v: View, name: String, close: () -> Unit) = ModalBottomSheet(close, containerColor = c.raised) {
+    val role = s.roleOf(v)
+    @Composable fun act(icon: String, text: String, bad: Boolean = false, f: () -> Unit) = Line(icon, text, tint = if (bad) c.bad else c.text, onClick = { close(); f() })
+    Column(Modifier.padding(12.dp, 0.dp, 12.dp, 24.dp)) {
+        Title(name, Modifier.padding(12.dp, 4.dp, 12.dp, 12.dp), 17)
+        if (role !in setOf("flagged", "drafts", "sent")) act(Icons.checks, "Tout marquer comme lu") { s.readAll(v, name) }
+        if (role == "trash" || role == "junk") act(Icons.trash, "Vider", true) { s.emptyFolder(v, name) }
+        if (v is View.Path && role == null) {
+            act(Icons.pencil, "Renommer") { s.renameFolder(v, name) }
+            act(Icons.trash, "Supprimer le dossier", true) { s.deleteFolder(v, name) }
+        }
+    }
+}
+
+@Composable
+private fun Folders(s: State, close: () -> Unit, options: (View, String) -> Unit) = Column(
     Modifier.width(300.dp).fillMaxHeight().background(c.surface).systemBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp),
 ) {
     Row(Modifier.padding(8.dp, 10.dp, 8.dp, 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Logo(32); Title("Pocket.Mail", size = 17) }
     for ((role, look) in ROLES) if (role != "all") {
         val on = s.view == View.Role(role)
-        Line(look.second, look.first, on, onClick = { s.go(View.Role(role)); close() }) { if (role == "inbox" && s.unread(role) > 0) Count(s.unread(role), on) }
+        Line(look.second, look.first, on, onClick = { s.go(View.Role(role)); close() }, onLong = { options(View.Role(role), look.first) }) { if (role == "inbox" && s.unread(role) > 0) Count(s.unread(role), on) }
     }
     for (a in s.config.accounts) {
-        Row(Modifier.padding(12.dp, 20.dp, 12.dp, 6.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+        Row(Modifier.padding(12.dp, 10.dp, 0.dp, 0.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
             Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(tint(a.color)))
             Text(a.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Tap(Icons.plus, "Nouveau dossier dans ${a.title}") { s.newFolder(a.id) }
         }
         val off = s.offline[a.id]
         if (a.needsAuth || off?.code == "auth" || off?.code == "needs_reauth") Line(Icons.warning, "Reconnecter", tint = c.warn, onClick = { close(); s.open(Screen.AddAccount(a)) })
@@ -111,7 +131,7 @@ private fun Folders(s: State, close: () -> Unit) = Column(
         val order = ROLES.keys.toList()
         for (f in s.folders[a.id].orEmpty().filter { it.selectable }.sortedWith(compareBy({ order.indexOf(it.role).let { i -> if (i < 0) 99 else i } }, { it.segments.joinToString("/") }))) {
             val on = s.view == View.Path(a.id, f.path)
-            Line(ROLES[f.role]?.second ?: Icons.folder, f.title, on, onClick = { s.go(View.Path(a.id, f.path)); close() }) { if (f.unread > 0 && f.role !in setOf("trash", "sent", "drafts")) Count(f.unread, on) }
+            Line(ROLES[f.role]?.second ?: Icons.folder, f.title, on, onClick = { s.go(View.Path(a.id, f.path)); close() }, onLong = { options(View.Path(a.id, f.path), f.title) }) { if (f.unread > 0 && f.role !in setOf("trash", "sent", "drafts")) Count(f.unread, on) }
         }
     }
     HorizontalDivider(Modifier.padding(vertical = 12.dp), color = c.border)
@@ -127,6 +147,7 @@ fun ListScreen(s: State) {
     val list = rememberLazyListState()
     val open = remember { mutableStateListOf<MsgRef>() }
     var moving by remember { mutableStateOf(false) }
+    var options by remember { mutableStateOf<Pair<View, String>?>(null) }
 
     BackHandler(s.picked.isNotEmpty()) { s.picked.clear() }
     BackHandler(s.picked.isEmpty() && !drawer.isOpen && s.view != View.Role("inbox")) { s.go(View.Role("inbox")) }
@@ -137,7 +158,7 @@ fun ListScreen(s: State) {
     LaunchedEffect(nearEnd, s.next, s.loading) { if (nearEnd && s.next != null && !s.loading) s.more() }
     LaunchedEffect(s.view, s.filter) { list.scrollToItem(0) }
 
-    ModalNavigationDrawer({ Folders(s) { scope.launch { drawer.close() } } }, drawerState = drawer) {
+    ModalNavigationDrawer({ Folders(s, { scope.launch { drawer.close() } }) { v, name -> options = v to name } }, drawerState = drawer) {
         Box(Modifier.fillMaxSize().background(c.bg)) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 if (s.picked.isNotEmpty()) Selection(s) { moving = true }
@@ -145,7 +166,8 @@ fun ListScreen(s: State) {
                     Tap(Icons.menu, "Dossiers", tint = c.text) { scope.launch { drawer.open() } }
                     Title(s.title, Modifier.weight(1f).padding(horizontal = 4.dp))
                     val role = s.role
-                    if ((role == "trash" || role == "junk") && s.rows.isNotEmpty()) Tap(Icons.trash, "Vider le dossier", tint = c.bad) { s.emptyFolder(role) }
+                    if (s.readable) Tap(Icons.checks, "Tout marquer comme lu", tint = c.text) { s.readAll(s.view, s.title) }
+                    if ((role == "trash" || role == "junk") && s.rows.isNotEmpty()) Tap(Icons.trash, "Vider le dossier", tint = c.bad) { s.emptyFolder(s.view, s.title) }
                 }
                 OutlinedTextField(
                     s.search, { s.search = it; if (it.isEmpty()) s.refresh() }, Modifier.fillMaxWidth().padding(horizontal = 14.dp).semantics { contentDescription = "Rechercher" },
@@ -180,20 +202,33 @@ fun ListScreen(s: State) {
             ) { Ic(Icons.pencil, "Nouveau message", size = 24.dp) }
         }
     }
-    if (moving) MoveSheet(s, s.rows.filter { it.ref in s.picked }) { moving = false }
+    if (moving) MoveSheet(s, s.selection) { moving = false }
+    options?.let { (v, name) -> FolderSheet(s, v, name) { options = null } }
 }
 
 @Composable
 private fun Selection(s: State, move: () -> Unit) {
-    val list = s.rows.filter { it.ref in s.picked }
+    val list = s.selection
+    var menu by remember { mutableStateOf(false) }
     val seen = list.all { it.seen }
     Row(Modifier.fillMaxWidth().background(c.soft).heightIn(min = 60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Tap(Icons.x, "Annuler la sélection", tint = c.text) { s.picked.clear() }
         Text("${list.size}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Tap(Icons.selectAll, "Tout sélectionner", tint = c.text) { s.selectAll() }
         Tap(Icons.archive, "Archiver", tint = c.text) { s.toRole(list, "archive") }
-        Tap(Icons.folderMove, "Déplacer", tint = c.text, onClick = move)
         Tap(if (seen) Icons.envelope else Icons.envelopeOpen, if (seen) "Marquer non lus" else "Marquer lus", tint = c.text) { s.mark(list, "seen", !seen) }
         Tap(Icons.trash, "Supprimer", tint = c.bad) { s.trash(list) }
+        Box {
+            Tap(Icons.dots, "Plus d’actions", tint = c.text) { menu = true }
+            DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
+                val away = s.role in setOf("archive", "junk", "trash")
+                val flagged = list.all { it.flagged }
+                DropdownMenuItem({ Text("Déplacer vers…") }, { menu = false; move() }, leadingIcon = { Ic(Icons.folderMove) })
+                DropdownMenuItem({ Text(if (flagged) "Ne plus suivre" else "Suivre") }, { menu = false; s.mark(list, "flagged", !flagged) }, leadingIcon = { Ic(Icons.star) })
+                if (away) DropdownMenuItem({ Text("Remettre en réception") }, { menu = false; s.toRole(list, "inbox") }, leadingIcon = { Ic(Icons.tray) })
+                DropdownMenuItem({ Text("Indésirable") }, { menu = false; s.toRole(list, "junk") }, leadingIcon = { Ic(Icons.spam) })
+            }
+        }
     }
 }
 

@@ -6,7 +6,7 @@
   import { api } from './lib/api'
   import { key } from './lib/format'
   import type { IconName } from './lib/icons'
-  import { folderName, ROLE_NAMES, store, type View } from './lib/store.svelte'
+  import { folderName, ROLE_NAMES, store, type Menu, type View } from './lib/store.svelte'
 
   const ROLES: { role: Role, icon: IconName }[] = [
     { role: 'inbox', icon: 'tray' }, { role: 'flagged', icon: 'star' }, { role: 'drafts', icon: 'file' }, { role: 'sent', icon: 'paperPlane' },
@@ -38,6 +38,36 @@
     const name = (await store.ask({ title: 'Nouveau dossier', text: a.email, ok: 'Créer', input: '' }))?.trim()
     if (name && await store.run(() => api.createFolder(a.id, null, name))) await store.loadFolders(a.id)
   }
+
+  function menu (e: MouseEvent, v: View, name: string, f?: Folder): void {
+    e.preventDefault()
+    const role = store.viewRole(v)
+    const items: Menu['items'] = []
+    if (store.unreadIn(v) && !['flagged', 'drafts', 'sent'].includes(role ?? '')) items.push({ name: 'Tout marquer comme lu', icon: 'checks', run: () => store.readAll(v, name) })
+    if (v.kind === 'folder' && f) {
+      const id = v.account
+      // Le dossier affiché change de nom ou disparaît : retour à la boîte de réception.
+      const changed = async (): Promise<void> => {
+        if (isFolder(id, f.path)) go({ kind: 'role', role: 'inbox' })
+        await store.loadFolders(id)
+      }
+      if (!role || role === 'inbox') items.push({ name: 'Nouveau sous-dossier', icon: 'plus', run: async () => {
+        const n = (await store.ask({ title: 'Nouveau sous-dossier', text: `Dans « ${name} »`, ok: 'Créer', input: '' }))?.trim()
+        if (n && await store.run(() => api.createFolder(id, f.path, n))) await store.loadFolders(id)
+      } })
+      if (!role) {
+        items.push({ name: 'Renommer', icon: 'pencil', run: async () => {
+          const n = (await store.ask({ title: 'Renommer le dossier', ok: 'Renommer', input: name }))?.trim()
+          if (n && n !== name && await store.run(() => api.renameFolder(id, f.path, n))) await changed()
+        } }, { name: 'Supprimer le dossier', icon: 'trash', danger: true, run: async () => {
+          if (await store.ask({ title: `Supprimer « ${name} » ?`, text: 'Seul un dossier vide peut être supprimé.', ok: 'Supprimer', danger: true }) === null) return
+          if (await store.run(() => api.deleteFolder(id, f.path))) await changed()
+        } })
+      }
+    }
+    if (role === 'trash' || role === 'junk') items.push({ name: 'Vider', icon: 'trash', danger: true, run: () => store.empty(v, name) })
+    if (items.length) store.menu = { x: e.clientX, y: e.clientY, items }
+  }
 </script>
 
 <aside class="sidebar">
@@ -50,7 +80,7 @@
     <div class="group eyebrow">Toutes les boîtes</div>
     {#each ROLES as { role, icon } (role)}
       {const n = $derived(role === 'inbox' || role === 'junk' ? total(role) : 0)}
-      <button type="button" class="item" aria-current={isRole(role) ? 'page' : undefined} onclick={() => go({ kind: 'role', role })}>
+      <button type="button" class="item" aria-current={isRole(role) ? 'page' : undefined} onclick={() => go({ kind: 'role', role })} oncontextmenu={(e) => menu(e, { kind: 'role', role }, ROLE_NAMES[role])}>
         <Icon name={icon} /> <span class="truncate">{ROLE_NAMES[role]}</span>
         {#if n}<span class="count">{n}</span>{/if}
       </button>
@@ -77,7 +107,7 @@
           {const depth = $derived(f.role ? 0 : f.segments.length - 1 - (f.segments[0]?.toUpperCase() === 'INBOX' || f.segments[0]?.startsWith('[') ? 1 : 0))}
           <button type="button" class={['item', over === a.id + f.path && 'over']} disabled={!f.selectable} style:padding-left="{10 + Math.max(0, depth) * 14}px"
             aria-current={isFolder(a.id, f.path) ? 'page' : undefined} title={f.segments.join(' / ')}
-            onclick={() => go({ kind: 'folder', account: a.id, path: f.path })}
+            onclick={() => go({ kind: 'folder', account: a.id, path: f.path })} oncontextmenu={(e) => menu(e, { kind: 'folder', account: a.id, path: f.path }, folderName(f), f)}
             ondragover={(e) => { if (e.dataTransfer?.types.includes('application/x-pocketmail')) { e.preventDefault(); over = a.id + f.path } }}
             ondragleave={() => { over = '' }} ondrop={(e) => dropped(e, a.id, f.path)}>
             <Icon name={(f.role && ICONS[f.role]) || 'folder'} /> <span class="truncate">{folderName(f)}</span>

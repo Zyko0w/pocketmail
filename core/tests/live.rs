@@ -295,6 +295,21 @@ async fn full_scenario() {
     s.move_to_role(&[at(&top)], Role::Trash).await.unwrap();
     assert_eq!(s.empty(&a.id, Role::Trash).await.unwrap(), 1);
 
+    // « Tout marquer comme lu » : le dossier entier, et lui seul.
+    let unread = |f: Vec<Folder>| {
+        f.iter()
+            .find(|f| f.role == Some(Role::Inbox))
+            .unwrap()
+            .unread
+    };
+    let before = unread(s.folders(&b.id, true).await.unwrap());
+    let left = unread(s.folders(&a.id, true).await.unwrap());
+    assert!(left > 1);
+    assert_eq!(s.read_all(&both[..1]).await.unwrap(), left as usize);
+    assert_eq!(unread(s.folders(&a.id, true).await.unwrap()), 0);
+    assert_eq!(unread(s.folders(&b.id, true).await.unwrap()), before);
+    assert_eq!(s.read_all(&both[..1]).await.unwrap(), 0);
+
     // Message lourd : seules les parties affichables sont chargées ; la pièce jointe suit à la demande.
     let blob = "QUJD".repeat(200_000);
     deliver("alice@test.fr", "secret-a", &format!(

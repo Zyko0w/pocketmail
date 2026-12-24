@@ -51,6 +51,7 @@ export function installDemo (): void {
         attachments: r.hasAttachments ? [{ part: '2', name: 'maquettes-v3.pdf', mime: 'application/pdf', size: 2_400_000, inline: false }] : [] }
     },
     mark: ({ messages, flag, on }: { messages: MsgRef[], flag: string, on: boolean }) => { for (const m of messages) { const r = rows.find(is(m)); if (r && flag === 'seen') r.seen = on; if (r && flag === 'flagged') r.flagged = on } },
+    read_all: ({ sources }: { sources: Source[] }) => rows.filter((r) => !r.seen && sources.some((s) => s.account === r.account && s.folder === r.folder)).map((r) => { r.seen = true }).length,
     move_to_role: ({ messages }: { messages: MsgRef[] }) => { for (const m of messages) rows.splice(rows.findIndex(is(m)), 1) },
     move_messages: ({ messages, folder }: { messages: MsgRef[], folder: string }) => { for (const m of messages) (rows.find(is(m)) as Row).folder = folder },
     clean_html: ({ html }: { html: string }) => html, suggest: () => [{ name: 'Inès Caron', email: 'ines@studio-nord.fr' }], set_settings: () => null, set_rules: () => null,

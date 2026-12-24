@@ -84,6 +84,7 @@ export const api = {
   message: (message: MsgRef, showImages: boolean) => invoke<MessageView>('message', { message, showImages }),
   source: (message: MsgRef) => invoke<string>('source', { message }),
   mark: (messages: MsgRef[], flag: string, on: boolean) => invoke('mark', { messages, flag, on }),
+  readAll: (sources: Source[]) => invoke<number>('read_all', { sources }),
   moveMessages: (messages: MsgRef[], folder: string) => invoke('move_messages', { messages, folder }),
   moveToRole: (messages: MsgRef[], role: Role) => invoke('move_to_role', { messages, role }),
   purge: (messages: MsgRef[]) => invoke('purge', { messages }),

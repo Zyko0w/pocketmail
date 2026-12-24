@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -114,10 +119,16 @@ fun Root(s: State) = Box(Modifier.fillMaxSize().background(c.bg)) {
         }
     }
     s.ask?.let { a ->
+        var typed by remember(a) { mutableStateOf(a.input.orEmpty()) }
         AlertDialog(
             onDismissRequest = { s.ask = null }, shape = radiusLarge, containerColor = c.raised,
-            title = { Text(a.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }, text = { Text(a.text) },
-            confirmButton = { TextButton({ s.ask = null; a.run() }) { Text(a.ok, color = if (a.danger) c.bad else c.accentText) } },
+            title = { Text(a.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }, text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (a.text.isNotEmpty()) Text(a.text)
+                    if (a.input != null) Field(typed, { typed = it.take(100) }, "Nom")
+                }
+            },
+            confirmButton = { TextButton({ s.ask = null; a.run(typed.trim()) }, enabled = a.input == null || typed.isNotBlank()) { Text(a.ok, color = if (a.danger) c.bad else c.accentText) } },
             dismissButton = { TextButton({ s.ask = null }) { Text("Annuler", color = c.text) } },
         )
     }

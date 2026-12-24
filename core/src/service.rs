@@ -960,6 +960,30 @@ impl MailService {
         Ok(())
     }
 
+    /// Marque comme lu tout le contenu de ces dossiers, même ce qui n'est pas affiché.
+    pub async fn read_all(&self, sources: &[Source]) -> Result<usize> {
+        let mut total = 0;
+        for Source { account, folder } in sources {
+            let mut lease = self.lease(account, Some(folder)).await?;
+            let uids = lease
+                .conn
+                .search(&[imap::Token::Raw("UNSEEN".into())])
+                .await?;
+            lease.done();
+            let messages: Vec<MsgRef> = uids
+                .into_iter()
+                .map(|uid| MsgRef {
+                    account: account.clone(),
+                    folder: folder.clone(),
+                    uid,
+                })
+                .collect();
+            self.mark(&messages, "seen", true).await?;
+            total += messages.len();
+        }
+        Ok(total)
+    }
+
     fn dropped(&self, account: &str, folder: &str, uids: &[u32]) {
         let source = Source {
             account: account.into(),

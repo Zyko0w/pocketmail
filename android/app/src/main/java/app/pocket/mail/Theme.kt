@@ -3,7 +3,7 @@ package app.pocket.mail
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -205,8 +205,8 @@ fun Note(icon: String, text: String, bad: Boolean = false, actions: @Composable 
 }
 
 @Composable
-fun Line(icon: String, text: String, active: Boolean = false, tint: Color = Color.Unspecified, onClick: () -> Unit, trailing: @Composable () -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().clip(radius).background(if (active) c.soft else Color.Transparent).clickable(onClick = onClick).heightIn(min = 46.dp).padding(horizontal = 12.dp),
+fun Line(icon: String, text: String, active: Boolean = false, tint: Color = Color.Unspecified, onClick: () -> Unit, onLong: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().clip(radius).background(if (active) c.soft else Color.Transparent).combinedClickable(onLongClickLabel = if (onLong != null) "Options du dossier" else null, onLongClick = onLong, onClick = onClick).heightIn(min = 46.dp).padding(horizontal = 12.dp),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     Ic(icon, tint = if (tint != Color.Unspecified) tint else if (active) c.accentText else c.muted, size = 19.dp)

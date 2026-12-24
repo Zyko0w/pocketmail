@@ -8,6 +8,7 @@ class Fake(private var config: Config = sample) : Engine {
     val calls = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
     var fail: Failure? = null
     var googleReady = false
+    var paged = false
     private val google get() = if (googleReady) listOf("google", "password") else listOf("password", "google")
     fun last(cmd: String) = calls.toList().lastOrNull { it.first == cmd }?.second
 
@@ -21,7 +22,11 @@ class Fake(private var config: Config = sample) : Engine {
         return when (cmd) {
             "bootstrap" -> ok(config)
             "folders" -> ok(folders)
-            "list" -> ok(Page(rows.filter { r -> !text.contains("\"unread\":true") || !r.seen }))
+            // Deux pages, pour vérifier que « tout » ne s'arrête pas à ce qui est affiché.
+            "list" -> rows.filter { r -> !text.contains("\"unread\":true") || !r.seen }.let { all ->
+                if (!paged) ok(Page(all)) else if (text.contains("\"cursors\":")) ok(Page(all.drop(10))) else ok(Page(all.take(10), listOf(Cursor(Source("a", "INBOX"), 91))))
+            }
+            "read_all" -> ok(5)
             "message" -> ok(if (text.contains("\"uid\":95")) phishing else message)
             "save_draft" -> ok(MsgRef("a", "Drafts", 7))
             "suggest" -> ok(listOf(Person("Inès Caron", "ines@studio-nord.fr")))

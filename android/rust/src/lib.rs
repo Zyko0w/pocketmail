@@ -206,6 +206,18 @@ impl Bridge {
                 )
                 .await?,
             ),
+            "rename_folder" => reply(
+                s.rename_folder(
+                    &arg::<String>(&v, "account")?,
+                    &arg::<String>(&v, "path")?,
+                    &arg::<String>(&v, "name")?,
+                )
+                .await?,
+            ),
+            "delete_folder" => reply(
+                s.delete_folder(&arg::<String>(&v, "account")?, &arg::<String>(&v, "path")?)
+                    .await?,
+            ),
             "list" => {
                 let l: Listing = whole(v)?;
                 reply(s.list(l.sources, l.cursors, l.query, l.limit).await?)
@@ -223,6 +235,7 @@ impl Bridge {
                 )
                 .await?,
             ),
+            "read_all" => reply(s.read_all(&arg::<Vec<Source>>(&v, "sources")?).await?),
             "move" => reply(
                 s.move_messages(
                     &arg::<Vec<MsgRef>>(&v, "messages")?,

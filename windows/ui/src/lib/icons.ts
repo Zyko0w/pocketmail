@@ -6,6 +6,7 @@ import bell from '@phosphor-icons/core/regular/bell.svg?raw'
 import caretDown from '@phosphor-icons/core/regular/caret-down.svg?raw'
 import caretRight from '@phosphor-icons/core/regular/caret-right.svg?raw'
 import check from '@phosphor-icons/core/regular/check.svg?raw'
+import checks from '@phosphor-icons/core/regular/checks.svg?raw'
 import copy from '@phosphor-icons/core/regular/copy.svg?raw'
 import dots from '@phosphor-icons/core/regular/dots-three.svg?raw'
 import download from '@phosphor-icons/core/regular/download-simple.svg?raw'
@@ -31,6 +32,7 @@ import reply from '@phosphor-icons/core/regular/arrow-bend-up-left.svg?raw'
 import replyAll from '@phosphor-icons/core/regular/arrow-bend-double-up-left.svg?raw'
 import robot from '@phosphor-icons/core/regular/sparkle.svg?raw'
 import search from '@phosphor-icons/core/regular/magnifying-glass.svg?raw'
+import selectAll from '@phosphor-icons/core/regular/selection-all.svg?raw'
 import spam from '@phosphor-icons/core/regular/warning-octagon.svg?raw'
 import star from '@phosphor-icons/core/regular/star.svg?raw'
 import starFill from '@phosphor-icons/core/fill/star-fill.svg?raw'
@@ -45,8 +47,8 @@ import warning from '@phosphor-icons/core/regular/warning.svg?raw'
 import x from '@phosphor-icons/core/regular/x.svg?raw'
 
 export const icons = {
-  archive, arrowClockwise, arrowsDownUp, bell, caretDown, caretRight, check, copy, dots, download, envelope, envelopeOpen, file,
+  archive, arrowClockwise, arrowsDownUp, bell, caretDown, caretRight, check, checks, copy, dots, download, envelope, envelopeOpen, file,
   folder, folderMove, forward, funnel, gear, image, info, link, list, moon, paperPlane, paperclip, pencil, plus, quotes, reply,
-  replyAll, robot, search, spam, star, starFill, tag, textB, textI, textU, trash, tray, user, warning, x
+  replyAll, robot, search, selectAll, spam, star, starFill, tag, textB, textI, textU, trash, tray, user, warning, x
 }
 export type IconName = keyof typeof icons

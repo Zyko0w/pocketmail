@@ -115,6 +115,53 @@ class ScreensTest {
         assertTrue(s.picked.isEmpty())
     }
 
+    @Test fun toutSelectionner() {
+        val f = start(Fake().apply { paged = true })
+        text("Maman").performTouchInput { longClick() }
+        icon("Tout sélectionner").performClick()
+        until { s.picked.size == Fake.rows.size }
+        shot("tout-selectionner")
+        icon("Marquer lus").performClick()
+        until { f.last("mark") != null }
+        assertTrue(f.last("mark")!!.let { it.contains("\"uid\":100") && it.contains("\"uid\":77") })
+        assertTrue(s.rows.all { it.seen })
+    }
+
+    @Test fun toutMarquerCommeLu() {
+        val f = start()
+        icon("Tout marquer comme lu").performClick()
+        text("Marquer comme lus").performClick()
+        until { f.last("read_all") != null && s.rows.all { it.seen } }
+        assertTrue(f.last("read_all")!!.let { it.contains("\"a\"") && it.contains("\"b\"") && it.contains("INBOX") })
+    }
+
+    @Test fun optionsDeDossier() {
+        val f = start()
+        icon("Dossiers").performClick()
+        ui.onAllNodesWithText("Voyages")[0].performScrollTo().performTouchInput { longClick() }
+        text("Renommer").assertExists()
+        text("Supprimer le dossier").assertExists()
+        ui.onAllNodesWithText("Tout marquer comme lu")[0].performClick()
+        until { s.ask != null }
+        text("Marquer comme lus").performClick()
+        until { f.last("read_all") != null }
+        assertTrue(f.last("read_all")!!.contains("Voyages"))
+    }
+
+    // Sans écran : Robolectric se bloque dès qu'une boîte de dialogue contient un champ de texte.
+    @Test fun renommerUnDossier() {
+        val f = Fake()
+        s = State(Api(f), CoroutineScope(SupervisorJob() + Dispatchers.Main))
+        s.reload()
+        until { s.ready && !s.loading }
+        s.go(View.Path("a", "Voyages"))
+        s.renameFolder(View.Path("a", "Voyages"), "Voyages")
+        assertEquals("Voyages", s.ask!!.input)
+        s.ask!!.run("Vacances")
+        until { f.last("rename_folder") != null && s.view == View.Role("inbox") }
+        assertTrue(f.last("rename_folder")!!.let { it.contains("Voyages") && it.contains("Vacances") })
+    }
+
     @Test fun lectureEtReponse() {
         val f = start()
         text("Inès Caron").performClick()

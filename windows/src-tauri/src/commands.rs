@@ -221,6 +221,11 @@ async fn mark(mail: Mail<'_>, messages: Vec<MsgRef>, flag: String, on: bool) -> 
 }
 
 #[tauri::command]
+async fn read_all(mail: Mail<'_>, sources: Vec<Source>) -> Result<usize> {
+    mail.read_all(&sources).await
+}
+
+#[tauri::command]
 async fn move_messages(mail: Mail<'_>, messages: Vec<MsgRef>, folder: String) -> Result<()> {
     mail.move_messages(&messages, &folder).await
 }
@@ -442,6 +447,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         message,
         source,
         mark,
+        read_all,
         move_messages,
         move_to_role,
         purge,

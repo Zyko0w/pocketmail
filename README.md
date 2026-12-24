@@ -24,9 +24,13 @@ L'installateur Windows n'est pas signé : Windows affiche « Éditeur inconnu »
 | Yahoo, iCloud | Mot de passe d'application |
 | Autres | Mot de passe habituel |
 
+Pièces jointes : 25 Mo au total par message envoyé, parfois moins selon le fournisseur ; aucune limite propre à Pocket Mail en réception.
+
 ## Raccourcis
 
-`Ctrl K` aller à · `J`/`K` parcourir · `E` archiver · `M` déplacer · `Suppr` supprimer · `S` suivre · `U` lu/non lu · `!` indésirable · `R` répondre · `A` à tous · `F` transférer · `C` écrire · `Ctrl Entrée` envoyer · `/` rechercher
+Clic droit sur un mail ou un dossier (appui long sur Android) : toutes ses actions.
+
+`Ctrl K` aller à · `Ctrl A` tout sélectionner · `J`/`K` parcourir · `E` archiver · `M` déplacer · `Suppr` supprimer · `S` suivre · `U` lu/non lu · `!` indésirable · `R` répondre · `A` à tous · `F` transférer · `C` écrire · `Ctrl Entrée` envoyer · `/` rechercher
 
 ## Développer
 

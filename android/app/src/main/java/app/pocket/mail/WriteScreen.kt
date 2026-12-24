@@ -149,6 +149,7 @@ fun WriteScreen(s: State, start: Screen.Write) {
             for (uri in uris) {
                 val name = withContext(Dispatchers.IO) { context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } } ?: "fichier"
                 val data = read(context, uri)
+                check(files.sumOf { it.size } + data.size <= MAX_FILE) { "Les pièces jointes dépassent 25 Mo au total." }
                 val id: String = s.api.ask("add_file", data) { arg("name", name); arg("mime", context.contentResolver.getType(uri) ?: "application/octet-stream") }
                 files = files + Picked(id, name, data.size.toLong())
                 dirty = true

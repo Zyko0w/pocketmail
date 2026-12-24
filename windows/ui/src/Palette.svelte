@@ -20,6 +20,7 @@
     return [
       { name: 'Nouveau message', hint: 'C', icon: 'pencil', run: () => store.write() },
       { name: 'Actualiser', hint: 'F5', icon: 'arrowClockwise', run: () => store.refresh() },
+      { name: 'Tout sélectionner', hint: 'Ctrl A', icon: 'selectAll', run: () => store.selectAll() },
       ...(rows.length ? [
         { name: 'Archiver', hint: 'E', icon: 'archive' as const, run: () => store.toRole(rows, 'archive') },
         { name: 'Déplacer vers…', hint: 'M', icon: 'folderMove' as const, run: () => { store.palette = 'move' } },

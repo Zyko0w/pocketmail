@@ -2,6 +2,7 @@
   import AccountDialog from './AccountDialog.svelte'
   import AskDialog from './AskDialog.svelte'
   import Composer from './Composer.svelte'
+  import Menu from './Menu.svelte'
   import MessageList from './MessageList.svelte'
   import Palette from './Palette.svelte'
   import Reader from './Reader.svelte'
@@ -40,7 +41,11 @@
     if (ctrl && e.key.toLowerCase() === 'n') { e.preventDefault(); store.write(); return }
     if (ctrl && e.key.toLowerCase() === 'f') { e.preventDefault(); document.getElementById('search')?.focus(); return }
     const t = e.target as HTMLElement
-    if (t.closest('input, textarea, select, dialog, [contenteditable="true"]') || ctrl || e.altKey) return
+    if (t.closest('input:not([type="checkbox"]), textarea, select, dialog, [contenteditable="true"]') || e.altKey) return
+    if (ctrl) {
+      if (e.key.toLowerCase() === 'a' && store.screen === 'mail') { e.preventDefault(); void store.selectAll() }
+      return
+    }
     if (store.screen !== 'mail') { if (e.key === 'Escape') store.screen = 'mail'; return }
     const list = store.targets
     const actions: Record<string, () => unknown> = {
@@ -98,6 +103,7 @@
 {#if store.compose}<Composer compose={store.compose} />{/if}
 {#if store.adding}<AccountDialog existing={store.adding === true ? null : store.adding} />{/if}
 {#if store.palette}<Palette mode={store.palette} />{/if}
+{#if store.menu}{#key store.menu}<Menu menu={store.menu} />{/key}{/if}
 {#if store.asking}{#key store.asking}<AskDialog ask={store.asking} />{/key}{/if}
 <Toasts />
 

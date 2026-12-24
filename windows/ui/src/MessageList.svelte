@@ -2,7 +2,6 @@
   import { SvelteSet } from 'svelte/reactivity'
   import Icon from './lib/Icon.svelte'
   import type { Row } from './lib/api'
-  import { api } from './lib/api'
   import { key, shortDate, threads, who } from './lib/format'
   import { store, tagOf } from './lib/store.svelte'
 
@@ -31,15 +30,13 @@
   const shown = $derived(lines.slice(from, from + Math.ceil(height / H) + 12))
   const several = $derived(store.accounts.length > 1 && store.view.kind === 'role')
   const outgoing = $derived.by(() => {
-    const v = store.view
-    const role = v.kind === 'role' ? v.role : store.folders.get(v.account)?.find((f) => f.path === v.path)?.role
+    const role = store.viewRole()
     return role === 'sent' || role === 'drafts'
   })
-  const emptyable = $derived.by(() => {
-    const v = store.view
-    const role = v.kind === 'role' ? v.role : store.folders.get(v.account)?.find((f) => f.path === v.path)?.role
-    return role === 'trash' || role === 'junk' ? role : null
-  })
+  const emptyable = $derived(['trash', 'junk'].includes(store.viewRole() ?? ''))
+  // Seulement quand la liste montre le dossier entier : sinon « tout » serait trompeur.
+  const readable = $derived(!store.search && store.filter !== 'flagged' && !outgoing && store.viewRole() !== 'flagged' && (store.unreadIn(store.view) > 0 || store.rows.some((r) => !r.seen)))
+  const all = $derived(store.rows.length > 0 && store.rows.every((r) => store.picked.has(key(r))))
 
   $effect(() => {
     if (store.next && !store.loading && top + height > lines.length * H - 600) void store.more()
@@ -74,11 +71,11 @@
     store.open = l.row
   }
 
-  function toggle (l: Line): void {
+  function toggle (l: Line, withOpen = true): void {
     const rows = members(l)
     const on = !store.picked.has(key(l.row))
     // Le message ouvert rejoint la sélection, comme dans l'Explorateur.
-    if (on && !store.picked.size && store.open) store.picked.add(key(store.open))
+    if (withOpen && on && !store.picked.size && store.open) store.picked.add(key(store.open))
     for (const r of rows) { if (on) store.picked.add(key(r)); else store.picked.delete(key(r)) }
   }
 
@@ -88,15 +85,26 @@
     if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move'
   }
 
-  async function emptyFolder (): Promise<void> {
-    const v = store.view
-    if (!emptyable || await store.ask({ title: `Vider « ${store.title} » ?`, text: 'Tous les messages de ce dossier seront effacés définitivement.', ok: 'Vider', danger: true }) === null) return
-    const ids = v.kind === 'folder' ? [v.account] : store.accounts.filter((a) => a.enabled).map((a) => a.id)
-    const role = emptyable
-    await store.run(async () => { for (const id of ids) await api.empty(id, role) })
-    store.open = null
-    await store.refresh()
-    ids.forEach((id) => store.loadFolders(id))
+  function menu (e: MouseEvent, l: Line): void {
+    e.preventDefault()
+    const list = store.picked.has(key(l.row)) ? store.targets : members(l)
+    const seen = list.every((r) => r.seen)
+    const flagged = list.every((r) => r.flagged)
+    const away = ['archive', 'junk', 'trash'].includes(store.viewRole() ?? '')
+    const pick = (): void => { store.picked.clear(); for (const r of list) store.picked.add(key(r)) }
+    store.menu = {
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { name: seen ? 'Marquer comme non lu' : 'Marquer comme lu', icon: seen ? 'envelope' : 'envelopeOpen', run: () => store.mark(list, 'seen', !seen) },
+        { name: flagged ? 'Ne plus suivre' : 'Suivre', icon: flagged ? 'starFill' : 'star', run: () => store.mark(list, 'flagged', !flagged) },
+        away ? { name: 'Remettre en réception', icon: 'tray', run: () => store.toRole(list, 'inbox') } : { name: 'Archiver', icon: 'archive', run: () => store.toRole(list, 'archive') },
+        { name: 'Déplacer vers…', icon: 'folderMove', run: () => { pick(); store.palette = 'move' } },
+        { name: 'Indésirable', icon: 'spam', run: () => store.toRole(list, 'junk') },
+        { name: 'Tout sélectionner', icon: 'selectAll', run: () => store.selectAll() },
+        { name: 'Supprimer', icon: 'trash', danger: true, run: () => store.trash(list) }
+      ]
+    }
   }
   const allSeen = $derived(store.targets.every((r) => r.seen))
 </script>
@@ -104,7 +112,8 @@
 <section class="list" aria-label="Messages">
   <header>
     <h1 class="truncate">{store.title}</h1>
-    {#if emptyable && store.rows.length}<button type="button" class="btn sm danger" onclick={emptyFolder}>Vider</button>{/if}
+    {#if emptyable && store.rows.length}<button type="button" class="btn sm danger" onclick={() => store.empty(store.view, store.title)}>Vider</button>{/if}
+    {#if readable}<button type="button" class="icon-btn" title="Tout marquer comme lu" aria-label="Tout marquer comme lu" onclick={() => store.readAll(store.view, store.title)}><Icon name="checks" /></button>{/if}
     <button type="button" class="icon-btn" title="Actualiser (F5)" aria-label="Actualiser" onclick={() => store.refresh()}>
       <span class={['refresh', store.loading && 'spin']}><Icon name="arrowClockwise" /></span>
     </button>
@@ -118,10 +127,14 @@
         title={'de:  à:  objet:  corps:  depuis:2026-01-31  avant:  est:non-lu  est:suivi  avec:pj  regex:'}
         oninput={() => { if (!store.search) void store.refresh() }} onkeydown={(e) => { if (e.key === 'Escape') { store.search = ''; void store.refresh(); e.currentTarget.blur() } }} />
     </label>
+    <div class="line2">
+    <input type="checkbox" class="box" title="Tout sélectionner (Ctrl A)" aria-label="Tout sélectionner" disabled={!store.rows.length} checked={all} indeterminate={store.picked.size > 0 && !all}
+      onchange={() => { if (store.picked.size) store.picked.clear(); else void store.selectAll() }} />
     <div class="segmented" role="group" aria-label="Filtrer">
       {#each [['all', 'Tous'], ['unread', 'Non lus'], ['flagged', 'Suivis']] as const as [id, name] (id)}
         <button type="button" aria-pressed={store.filter === id} onclick={() => { store.filter = id; void store.refresh() }}>{name}</button>
       {/each}
+    </div>
     </div>
   </form>
 
@@ -150,16 +163,18 @@
         {/if}
       </div>
     {/if}
-    <div class={['rows', wide && 'wide', compact && 'compact']} role="listbox" aria-label={store.title} aria-multiselectable="true" style:height="{lines.length * H}px">
+    <div class={['rows', wide && 'wide', compact && 'compact', store.picked.size && 'picking']} role="listbox" aria-label={store.title} aria-multiselectable="true" style:height="{lines.length * H}px">
       {#each shown as l, n (key(l.row))}
         {const i = $derived(from + n)}
         {const r = $derived(l.row)}
         {const picked = $derived(store.picked.has(key(r)))}
         {const current = $derived(store.open !== null && key(store.open) === key(r))}
         <div class={['line', l.unread && 'unread', picked && 'picked', current && 'current', l.child && 'child']} role="option" aria-selected={picked || current} tabindex="-1"
-          style:transform="translateY({i * H}px)" style:height="{H}px" draggable="true" ondragstart={(e) => drag(e, l)} onclick={(e) => select(e, i, l)}
+          style:transform="translateY({i * H}px)" style:height="{H}px" draggable="true" ondragstart={(e) => drag(e, l)} onclick={(e) => select(e, i, l)} oncontextmenu={(e) => menu(e, l)}
           onkeydown={(e) => { if (e.key === 'Enter') { store.open = r } }}>
           <span class="mark" style:background={several ? store.account(r.account)?.color : undefined} title={several ? store.account(r.account)?.email : undefined}></span>
+          <input type="checkbox" class="box pick" tabindex="-1" aria-label="Sélectionner" checked={picked}
+            onclick={(e) => { e.stopPropagation(); if (e.shiftKey) select(e, i, l); else { anchor = i; toggle(l, false) } }} />
           <span class="who truncate">{people(r)}</span>
           {#if l.count > 1}
             <button type="button" class="thread" aria-expanded={expanded.has(l.thread)} aria-label="Conversation de {l.count} messages"
@@ -195,7 +210,11 @@
   .search { position: relative; }
   .search > :global(.icon) { position: absolute; left: 11px; top: 10px; color: var(--text-dim); pointer-events: none; }
   .search .input { padding-left: 34px; }
-  .segmented { justify-self: start; }
+  .line2 { display: flex; align-items: center; gap: 12px; }
+  .box { flex: none; width: 16px; height: 16px; margin: 0 0 0 1px; accent-color: var(--accent); cursor: pointer; }
+  .box:disabled { opacity: 0.35; cursor: default; }
+  .pick { position: absolute; left: 14px; top: 50%; margin: 0; translate: 0 -50%; opacity: 0; }
+  .line:hover .pick, .picked .pick, .picking .pick, .pick:focus-visible { opacity: 1; }
   .bulk { display: flex; align-items: center; gap: 2px; flex: none; padding: 5px 8px 5px 18px; border-bottom: 1px solid var(--accent-line); background: var(--accent-soft); font-size: 13px; }
   .bulk b { margin-right: auto; font-weight: 600; }
   .problem { display: flex; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--danger-soft); color: var(--danger); font-size: 12.5px; white-space: pre-line; }
@@ -204,11 +223,11 @@
   .empty:has(.ghost) { gap: 1px; padding: 0; }
   .ghost { width: 100%; background: linear-gradient(var(--surface-2) 0 0) 18px 16px / 45% 10px no-repeat, linear-gradient(var(--surface-2) 0 0) 18px 38px / 75% 10px no-repeat; }
   .rows { position: relative; }
-  .line { position: absolute; inset: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-content: center; align-items: center; gap: 3px 8px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--line); color: var(--text-muted); cursor: pointer; }
+  .line { position: absolute; inset: 0 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-content: center; align-items: center; gap: 3px 8px; padding: 0 12px 0 40px; border-bottom: 1px solid var(--line); color: var(--text-muted); cursor: pointer; }
   .line:hover { background: var(--surface); }
   .line.current { background: var(--accent-soft); color: var(--text); }
   .line.picked { background: color-mix(in srgb, var(--accent) 22%, var(--bg)); color: var(--text); }
-  .line.child { padding-left: 36px; }
+  .line.child { padding-left: 54px; }
   .mark { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; opacity: 0.75; }
   .who { font-size: 13.5px; }
   .unread .who, .unread .subject { color: var(--text); font-weight: 650; }

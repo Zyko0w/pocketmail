@@ -26,6 +26,8 @@ pub type Session = async_imap::Session<BoxStream>;
 
 /// Gmail autorise 15 connexions simultanées ; d'autres serveurs, bien moins.
 const MAX_CONNS: usize = 3;
+/// Messages par commande : au-delà, des serveurs refusent la ligne, trop longue.
+const BATCH: usize = 500;
 const IDLE_CHECK: Duration = Duration::from_secs(45);
 pub const OP: Duration = Duration::from_secs(60);
 
@@ -275,38 +277,43 @@ impl Conn {
     }
 
     pub async fn store(&mut self, uids: &[u32], change: &str) -> Result<()> {
-        let set = uid_set(uids);
-        timeout(OP, async {
-            let s = self.session.uid_store(set, change).await?;
-            s.try_for_each(|_| async { Ok(()) }).await
-        })
-        .await??;
+        for part in uids.chunks(BATCH) {
+            timeout(OP, async {
+                let s = self.session.uid_store(uid_set(part), change).await?;
+                s.try_for_each(|_| async { Ok(()) }).await
+            })
+            .await??;
+        }
         Ok(())
     }
 
     pub async fn move_to(&mut self, uids: &[u32], dest: &str) -> Result<()> {
-        let set = uid_set(uids);
-        if self.caps.mv {
-            timeout(OP, self.session.uid_mv(&set, dest)).await??;
-            return Ok(());
+        for part in uids.chunks(BATCH) {
+            let set = uid_set(part);
+            if self.caps.mv {
+                timeout(OP, self.session.uid_mv(&set, dest)).await??;
+            } else {
+                timeout(OP, self.session.uid_copy(&set, dest)).await??;
+                self.expunge(part).await?;
+            }
         }
-        timeout(OP, self.session.uid_copy(&set, dest)).await??;
-        self.expunge(uids).await
+        Ok(())
     }
 
     /// Suppression définitive de ces UID, et d'eux seuls.
     pub async fn expunge(&mut self, uids: &[u32]) -> Result<()> {
         self.store(uids, "+FLAGS.SILENT (\\Deleted)").await?;
         if self.caps.uidplus {
-            let set = uid_set(uids);
-            timeout(OP, async {
-                self.session
-                    .uid_expunge(set)
-                    .await?
-                    .try_for_each(|_| async { Ok(()) })
-                    .await
-            })
-            .await??;
+            for part in uids.chunks(BATCH) {
+                timeout(OP, async {
+                    self.session
+                        .uid_expunge(uid_set(part))
+                        .await?
+                        .try_for_each(|_| async { Ok(()) })
+                        .await
+                })
+                .await??;
+            }
         }
         // Sans UIDPLUS, EXPUNGE viderait aussi les messages marqués par un autre logiciel :
         // on laisse le serveur purger le marquage à sa façon.

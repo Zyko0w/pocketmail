@@ -5,11 +5,13 @@ import {
   api, errorText, type Account, type Cursor, type Draft, type Failure, type Folder, type MailEvent, type MsgRef, type Person,
   type Picked, type Role, type Row, type Rule, type Settings, type Source
 } from './api'
+import type { IconName } from './icons'
 import { emptyDraft, escapeHtml, key, parseSearch, ref } from './format'
 
 export type View = { kind: 'role', role: Role } | { kind: 'folder', account: string, path: string }
 export interface Toast { id: number, text: string, bad?: boolean, action?: { label: string, run: () => void } }
 export interface Ask { title: string, text?: string, ok: string, danger?: boolean, input?: string }
+export interface Menu { x: number, y: number, items: { name: string, icon: IconName, danger?: boolean, run: () => unknown }[] }
 export interface Compose { draft: Draft, files: Picked[] }
 
 export const TAGS = [
@@ -28,6 +30,8 @@ export const ROLE_NAMES: Record<Role, string> = {
 export const folderName = (f: Folder): string => f.role ? ROLE_NAMES[f.role] : f.segments.at(-1) ?? f.path
 
 const PAGE = 60
+/** Au-delà, une sélection devient lente et risquée : on s'arrête et on le dit. */
+const MAX_PICKED = 2000
 
 class Store {
   accounts = $state.raw<Account[]>([])
@@ -56,6 +60,7 @@ class Store {
   compose = $state.raw<Compose | null>(null)
   adding = $state.raw<Account | true | null>(null)
   palette = $state<'command' | 'move' | null>(null)
+  menu = $state.raw<Menu | null>(null)
   toasts = $state.raw<Toast[]>([])
   asking = $state.raw<(Ask & { done: (v: string | null) => void }) | null>(null)
 
@@ -157,8 +162,7 @@ class Store {
     void this.refresh()
   }
 
-  async sources (): Promise<Source[]> {
-    const v = this.view
+  async sources (v = this.view): Promise<Source[]> {
     if (v.kind === 'folder') return [{ account: v.account, folder: v.path }]
     const active = this.accounts.filter((a) => a.enabled)
     // « Suivis » n'existe pas partout : on le recompose à partir des boîtes de réception.
@@ -197,12 +201,12 @@ class Store {
     }
   }
 
-  async more (): Promise<void> {
+  async more (limit = PAGE): Promise<void> {
     if (this.loading || !this.next) return
     const ticket = this.#ticket
     this.loading = true
     try {
-      const page = await api.list([], this.next, this.#query(), PAGE)
+      const page = await api.list([], this.next, this.#query(), limit)
       if (ticket !== this.#ticket) return
       const seen = new Set(this.rows.map(key))
       this.rows = [...this.rows, ...page.rows.filter((r) => !seen.has(key(r)))]
@@ -213,6 +217,22 @@ class Store {
     } finally {
       if (ticket === this.#ticket) this.loading = false
     }
+  }
+
+  /** Sélectionne toute la liste, y compris les messages pas encore chargés. */
+  async selectAll (): Promise<void> {
+    const ticket = this.#ticket
+    const known = new Set<string>()
+    const pick = (): void => { for (const k of this.rows.map(key)) if (!known.has(k)) { known.add(k); this.picked.add(k) } }
+    pick()
+    while (this.next && this.rows.length < MAX_PICKED) {
+      if (this.loading) await new Promise((resolve) => setTimeout(resolve, 50))
+      else await this.more(200)
+      // Sélection annulée, action lancée ou dossier changé entre-temps.
+      if (ticket !== this.#ticket || !this.picked.size) return
+      pick()
+    }
+    if (this.next) this.toast(`Les ${this.picked.size} messages les plus récents sont sélectionnés.`)
   }
 
   /** Regroupe les rafales d'événements en un seul rafraîchissement. */
@@ -231,8 +251,8 @@ class Store {
       return
     }
     this.#later(`f${e.account}`, () => void this.loadFolders(e.account))
-    // Une liste déjà déroulée n'est pas ramenée en haut par un nouveau message.
-    if (this.#touches(e.account) && this.rows.length <= PAGE) this.#later('list', () => void this.refresh())
+    // Une liste déroulée ou une sélection en cours n'est pas bousculée par un nouveau message.
+    if (this.#touches(e.account) && this.rows.length <= PAGE) this.#later('list', () => { if (!this.picked.size) void this.refresh() })
   }
 
   // ---- Actions ----
@@ -253,6 +273,36 @@ class Store {
     })
     if (!await this.run(() => api.mark(list.map(ref), flag, on))) this.rows = before
     for (const a of new Set(list.map((r) => r.account))) this.#later(`f${a}`, () => void this.loadFolders(a))
+  }
+
+  viewRole (v = this.view): Role | null {
+    return v.kind === 'role' ? v.role : this.folders.get(v.account)?.find((f) => f.path === v.path)?.role ?? null
+  }
+
+  unreadIn (v: View): number {
+    if (v.kind === 'role') return this.accounts.reduce((n, a) => n + this.unread(a.id, v.role), 0)
+    return this.folders.get(v.account)?.find((f) => f.path === v.path)?.unread ?? 0
+  }
+
+  async readAll (v: View, name: string): Promise<void> {
+    if (await this.ask({ title: 'Tout marquer comme lu ?', text: `Tous les messages de « ${name} », même ceux qui ne sont pas affichés.`, ok: 'Marquer comme lus' }) === null) return
+    await this.run(async () => {
+      const from = await this.sources(v)
+      const n = await api.readAll(from)
+      this.#patch(this.rows.filter((r) => from.some((s) => s.account === r.account && s.folder === r.folder)), (r) => ({ ...r, seen: true }))
+      this.toast(n > 1 ? `${n} messages marqués comme lus` : n ? 'Message marqué comme lu' : 'Tout était déjà lu')
+      for (const s of from) void this.loadFolders(s.account)
+    })
+  }
+
+  async empty (v: View, name: string): Promise<void> {
+    const role = this.viewRole(v)
+    if ((role !== 'trash' && role !== 'junk') || await this.ask({ title: `Vider « ${name} » ?`, text: 'Tous les messages de ce dossier seront effacés définitivement.', ok: 'Vider', danger: true }) === null) return
+    const ids = v.kind === 'folder' ? [v.account] : this.accounts.filter((a) => a.enabled).map((a) => a.id)
+    await this.run(async () => { for (const id of ids) await api.empty(id, role) })
+    this.open = null
+    await this.refresh()
+    for (const id of ids) void this.loadFolders(id)
   }
 
   /** Retire tout de suite de la liste, puis agit ; en cas d'échec, la liste est rechargée. */

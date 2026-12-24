@@ -30,9 +30,13 @@ sealed interface Screen {
 
 data class Picked(val id: String, val name: String, val size: Long)
 data class Notice(val text: String, val bad: Boolean = false, val action: String? = null, val run: () -> Unit = {})
-data class Ask(val title: String, val text: String, val ok: String, val danger: Boolean = false, val run: () -> Unit)
+/** Question à l'utilisateur ; avec `input`, la réponse saisie est passée à `run`. */
+data class Ask(val title: String, val text: String, val ok: String, val danger: Boolean = false, val input: String? = null, val run: (String) -> Unit)
 
 private const val PAGE = 50
+
+/** Au-delà, une sélection devient lente et risquée : on s'arrête et on le dit. */
+private const val MAX_PICKED = 2000
 
 /** État de toute l'application. Modifié uniquement depuis le fil principal. */
 class State(val api: Api, val scope: CoroutineScope, private val onTop: (String, Long) -> Unit = { _, _ -> }) {
@@ -50,6 +54,7 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
     var filter by mutableStateOf("all")
     var listError by mutableStateOf("")
     val picked = mutableStateListOf<MsgRef>()
+    val selection by derivedStateOf { val p = picked.toSet(); rows.filter { it.ref in p } }
     var notice by mutableStateOf<Notice?>(null)
     var ask by mutableStateOf<Ask?>(null)
 
@@ -68,10 +73,18 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
             is View.Path -> folders[v.account]?.find { it.path == v.path }?.title ?: "Dossier"
         }
     }
-    val role get() = when (val v = view) {
+    val role get() = roleOf(view)
+    fun roleOf(v: View) = when (v) {
         is View.Role -> v.role
         is View.Path -> folders[v.account]?.find { it.path == v.path }?.role
     }
+    fun unreadIn(v: View) = when (v) {
+        is View.Role -> unread(v.role)
+        is View.Path -> folders[v.account]?.find { it.path == v.path }?.unread ?: 0
+    }
+
+    /** Seulement quand la liste montre le dossier entier : sinon « tout » serait trompeur. */
+    val readable get() = search.isBlank() && filter != "flagged" && role !in setOf("flagged", "drafts", "sent") && (unreadIn(view) > 0 || rows.any { !it.seen })
 
     fun account(id: String) = config.accounts.find { it.id == id }
     fun unread(role: String) = folders.values.sumOf { l -> l.find { it.role == role }?.unread ?: 0 }
@@ -123,8 +136,7 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         }
     }
 
-    private suspend fun sources(): kotlin.collections.List<Source> {
-        val v = view
+    private suspend fun sources(v: View = view): kotlin.collections.List<Source> {
         if (v is View.Path) return listOf(Source(v.account, v.path))
         val role = (v as View.Role).role
         val active = config.accounts.filter { it.enabled }
@@ -157,16 +169,32 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         }
     }
 
-    fun more() {
+    fun more(limit: Int = PAGE) {
         val from = next ?: return
         if (loading) return
         loading = true
         listing = run(onError = { next = null; loading = false }) {
-            val page: Page = api.ask("list") { arg("sources", emptyList<Source>()); arg("cursors", from); arg("query", query()); arg("limit", PAGE) }
+            val page: Page = api.ask("list") { arg("sources", emptyList<Source>()); arg("cursors", from); arg("query", query()); arg("limit", limit) }
             rows = (rows + page.rows).distinctBy { it.ref }
             next = if (page.errors.isEmpty()) page.next else null
             loading = false
         }
+    }
+
+    /** Sélectionne toute la liste, y compris les messages pas encore chargés. */
+    fun selectAll(): Job = scope.launch {
+        val from = view to filter to search
+        val known = HashSet<MsgRef>(picked)
+        fun pick() { picked.addAll(rows.map { it.ref }.filter(known::add)) }
+        pick()
+        while (next != null && rows.size < MAX_PICKED) {
+            more(200)
+            listing?.join()
+            // Sélection annulée, action lancée ou dossier changé entre-temps.
+            if (picked.isEmpty() || from != view to filter to search) return@launch
+            pick()
+        }
+        if (next != null) say(Notice("Les ${picked.size} messages les plus récents sont sélectionnés."))
     }
 
     private fun soon(key: String, f: () -> Unit) {
@@ -178,13 +206,13 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         if (e.type == "status") { if (e.online) offline.remove(e.account) else offline[e.account] = e; return }
         soon(e.account) { loadFolders(e.account) }
         // Une liste déjà déroulée ou une sélection en cours n'est pas bousculée.
-        if (rows.size <= PAGE && picked.isEmpty()) soon("list") { refresh() }
+        if (rows.size <= PAGE) soon("list") { if (picked.isEmpty()) refresh() }
     }
 
     // ---- Actions ----
 
     fun mark(list: kotlin.collections.List<Row>, flag: String, on: Boolean) {
-        val refs = list.map { it.ref }
+        val refs = list.mapTo(LinkedHashSet()) { it.ref }
         val before = rows
         fun change(r: Row) = when {
             r.ref !in refs -> r
@@ -196,19 +224,19 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         stack.replaceAll { if (it is Screen.Read) Screen.Read(change(it.row)) else it }
         picked.clear()
         run(onError = { rows = before }) {
-            api.raw("mark") { arg("messages", refs); arg("flag", flag); arg("on", on) }
+            api.raw("mark") { arg("messages", refs.toList()); arg("flag", flag); arg("on", on) }
             list.map { it.account }.distinct().forEach { a -> soon(a) { loadFolders(a) } }
         }
     }
 
     private fun leave(list: kotlin.collections.List<Row>, done: String, act: suspend (kotlin.collections.List<MsgRef>) -> Unit) {
-        val refs = list.map { it.ref }
+        val refs = list.mapTo(LinkedHashSet()) { it.ref }
         if (refs.isEmpty()) return
         rows = rows.filter { it.ref !in refs }
         picked.clear()
         if ((stack.last() as? Screen.Read)?.row?.ref in refs) back()
         run(onError = ::refresh) {
-            act(refs)
+            act(refs.toList())
             say(Notice(if (refs.size > 1) "${refs.size} messages ${done}s" else "Message $done"))
             list.map { it.account }.distinct().forEach { a -> soon(a) { loadFolders(a) } }
         }
@@ -232,9 +260,47 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
 
     fun moveTo(list: kotlin.collections.List<Row>, folder: Folder) = leave(list, "déplacé") { m -> api.raw("move") { arg("messages", m); arg("folder", folder.path) } }
 
-    fun emptyFolder(role: String) {
-        ask = Ask("Vider « $title » ?", "Tous les messages de ce dossier seront effacés définitivement.", "Vider", danger = true) {
-            val ids = (view as? View.Path)?.let { listOf(it.account) } ?: config.accounts.filter { it.enabled }.map { it.id }
+    fun readAll(v: View, name: String) {
+        ask = Ask("Tout marquer comme lu ?", "Tous les messages de « $name », même ceux qui ne sont pas affichés.", "Marquer comme lus") {
+            run {
+                val from = sources(v)
+                val n: Int = api.ask("read_all") { arg("sources", from) }
+                rows = rows.map { if (Source(it.account, it.folder) in from) it.copy(seen = true) else it }
+                say(Notice(if (n > 1) "$n messages marqués comme lus" else if (n == 1) "Message marqué comme lu" else "Tout était déjà lu"))
+                from.forEach { loadFolders(it.account) }
+            }
+        }
+    }
+
+    fun newFolder(account: String) {
+        ask = Ask("Nouveau dossier", account(account)?.title.orEmpty(), "Créer", input = "") { name ->
+            run { api.raw("create_folder") { arg("account", account); arg("name", name) }; loadFolders(account) }
+        }
+    }
+
+    fun renameFolder(v: View.Path, name: String) {
+        ask = Ask("Renommer le dossier", "", "Renommer", input = name) { new ->
+            if (new != name) changeFolder(v) { api.raw("rename_folder") { arg("account", v.account); arg("path", v.path); arg("name", new) } }
+        }
+    }
+
+    fun deleteFolder(v: View.Path, name: String) {
+        ask = Ask("Supprimer « $name » ?", "Seul un dossier vide peut être supprimé.", "Supprimer", danger = true) {
+            changeFolder(v) { api.raw("delete_folder") { arg("account", v.account); arg("path", v.path) } }
+        }
+    }
+
+    /** Le dossier affiché change de nom ou disparaît : retour à la boîte de réception. */
+    private fun changeFolder(v: View.Path, act: suspend () -> Unit) = run {
+        act()
+        if (view == v) go(View.Role("inbox"))
+        loadFolders(v.account)
+    }
+
+    fun emptyFolder(v: View, name: String) {
+        val role = roleOf(v) ?: return
+        ask = Ask("Vider « $name » ?", "Tous les messages de ce dossier seront effacés définitivement.", "Vider", danger = true) {
+            val ids = (v as? View.Path)?.let { listOf(it.account) } ?: config.accounts.filter { it.enabled }.map { it.id }
             run {
                 ids.forEach { api.raw("empty") { arg("account", it); arg("role", role) } }
                 refresh()
