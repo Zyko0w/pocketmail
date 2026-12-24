@@ -7,6 +7,8 @@ import kotlinx.serialization.json.jsonPrimitive
 class Fake(private var config: Config = sample) : Engine {
     val calls = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
     var fail: Failure? = null
+    var googleReady = false
+    private val google get() = if (googleReady) listOf("google", "password") else listOf("password", "google")
     fun last(cmd: String) = calls.toList().lastOrNull { it.first == cmd }?.second
 
     private inline fun <reified T> ok(v: T) = byteArrayOf(0) + json.encodeToString(v).encodeToByteArray()
@@ -23,7 +25,7 @@ class Fake(private var config: Config = sample) : Engine {
             "message" -> ok(if (text.contains("\"uid\":95")) phishing else message)
             "save_draft" -> ok(MsgRef("a", "Drafts", 7))
             "suggest" -> ok(listOf(Person("Inès Caron", "ines@studio-nord.fr")))
-            "discover" -> ok(Provider(if (a["email"]!!.jsonPrimitive.content.endsWith("gmail.com")) "Gmail" else "Studio Nord", Server("imap.gmail.com"), Server("smtp.gmail.com", 465), "moi", listOf("password", "google"), "Gmail demande un mot de passe d’application.", "https://myaccount.google.com/apppasswords"))
+            "discover" -> ok(Provider(if (a["email"]!!.jsonPrimitive.content.endsWith("gmail.com")) "Gmail" else "Studio Nord", Server("imap.gmail.com"), Server("smtp.gmail.com", 465), "moi", google, hint = "Gmail demande un mot de passe d’application.", helpUrl = "https://myaccount.google.com/apppasswords", ready = if (googleReady) listOf("google") else emptyList()))
             "export" -> byteArrayOf(1, 9, 9)
             else -> ok<String?>(null)
         }

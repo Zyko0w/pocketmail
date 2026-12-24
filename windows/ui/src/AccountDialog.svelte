@@ -24,7 +24,7 @@
   let clientSecret = $state('')
 
   const kinds = $derived(provider?.auth ?? ['password' as const])
-  const needsClient = $derived(how === 'google' ? !store.settings?.googleClientId : how === 'microsoft' ? !store.settings?.microsoftClientId : false)
+  const needsClient = $derived(how !== 'password' && provider !== null && !provider.ready.includes(how))
   const NAMES: Record<AuthKind, string> = { password: 'Mot de passe', google: 'Google', microsoft: 'Microsoft' }
 
   async function attempt (f: () => Promise<void>): Promise<void> {
@@ -84,7 +84,7 @@
       </div>
       {#if kinds.length > 1}
         <div class="segmented" role="group" aria-label="Connexion">
-          {#each kinds as k (k)}<button type="button" aria-pressed={how === k} onclick={() => { how = k }}>{k === 'password' ? 'Mot de passe d’application' : `Se connecter avec ${NAMES[k]}`}</button>{/each}
+          {#each kinds as k (k)}<button type="button" aria-pressed={how === k} onclick={() => { how = k }}>{k === 'password' ? 'Mot de passe d’application' : `Compte ${NAMES[k]}`}</button>{/each}
         </div>
       {/if}
 
@@ -105,7 +105,7 @@
           {#if how === 'google'}<input class="input mono" type="password" aria-label="Code secret client" placeholder="Code secret client…" autocomplete="off" required bind:value={clientSecret} />{/if}
         </div>
       {:else}
-        <p class="help">Votre navigateur va s’ouvrir. Pocket Mail ne voit jamais votre mot de passe.</p>
+        <p class="help">Votre navigateur va s’ouvrir. Choisissez votre compte {NAMES[how]}, acceptez, et il s’ajoute ici tout seul. Pocket Mail ne voit jamais votre mot de passe.</p>
       {/if}
 
       <details bind:open={manual}>
@@ -128,7 +128,7 @@
       <p class="help">Mots de passe gardés par Windows, jamais dans un fichier.</p>
       <button type="submit" class="btn primary" disabled={busy || !validEmail(email.trim())}>
         {#if busy}<span class="spin"><Icon name="arrowClockwise" /></span>{/if}
-        {!provider ? 'Continuer' : busy && how !== 'password' ? 'En attente du navigateur…' : 'Se connecter'}
+        {!provider ? 'Continuer' : busy && how !== 'password' ? 'En attente du navigateur…' : how === 'password' ? 'Se connecter' : `Se connecter avec ${NAMES[how]}`}
       </button>
     </footer>
   </form>

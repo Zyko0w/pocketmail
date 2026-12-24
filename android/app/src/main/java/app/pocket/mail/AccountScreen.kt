@@ -36,6 +36,7 @@ val COLORS = listOf("#2f6af5", "#8b5cf6", "#2fb37c", "#e59a2f", "#e5608f", "#4fb
 val Secret = PasswordVisualTransformation()
 val SecretKeys = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Password)
 private val EmailKeys = KeyboardOptions(autoCorrectEnabled = false, keyboardType = KeyboardType.Email)
+private val NAMES = mapOf("password" to "Mot de passe", "google" to "Google", "microsoft" to "Microsoft")
 private const val GUIDES = "https://github.com/Zyko0w/pocketmail/blob/main/docs/connexion-"
 
 @Composable
@@ -61,7 +62,7 @@ fun AccountScreen(s: State, old: Account?) {
     var clientId by remember { mutableStateOf("") }
     var clientSecret by remember { mutableStateOf("") }
     val settings = s.config.settings
-    val needsClient = (how == "google" && settings.googleClientId.isBlank()) || (how == "microsoft" && settings.microsoftClientId.isBlank())
+    val needsClient = how != "password" && how !in p?.ready.orEmpty()
 
     // Portée de l'application : la connexion se poursuit pendant le passage dans le navigateur.
     fun attempt(f: suspend () -> Unit) {
@@ -101,7 +102,7 @@ fun AccountScreen(s: State, old: Account?) {
             val found = p
             if (found != null) {
                 Field(name, { name = it }, "Votre nom", hint = "Affiché à vos correspondants")
-                if (found.auth.size > 1) Segments(found.auth.map { it to mapOf("password" to "Mot de passe", "google" to "Google", "microsoft" to "Microsoft").getValue(it) }, how) { how = it }
+                if (found.auth.size > 1) Segments(found.auth.map { it to NAMES.getValue(it) }, how) { how = it }
                 if (how == "password") {
                     Field(password, { password = it }, "Mot de passe", secret = Secret, options = SecretKeys)
                     if (found.hint.isNotEmpty()) Column { Help(found.hint); found.helpUrl?.let { TextButton({ open(it) }) { Text("Ouvrir la page", color = c.accentText) } } }
@@ -112,7 +113,7 @@ fun AccountScreen(s: State, old: Account?) {
                     }
                     Field(clientId, { clientId = it }, "Identifiant client", options = SecretKeys)
                     if (how == "google") Field(clientSecret, { clientSecret = it }, "Code secret client", secret = Secret, options = SecretKeys)
-                } else Help("Votre navigateur va s’ouvrir. Revenez ensuite dans Pocket Mail.")
+                } else Help("Votre navigateur va s’ouvrir. Choisissez votre compte, acceptez, puis revenez ici : il sera ajouté.")
                 Text(if (manual) "Masquer les serveurs" else "Serveurs · ${found.name}", Modifier.clickable { manual = !manual }.padding(vertical = 6.dp), color = c.muted)
                 if (manual) {
                     ServerFields("Réception (IMAP)", imap) { imap = it }
@@ -122,7 +123,7 @@ fun AccountScreen(s: State, old: Account?) {
             }
             if (error.isNotEmpty()) Note(Icons.warning, error, bad = true)
             val ready = !busy && validEmail(email.trim()) && (found == null || (how == "password" && password.isNotEmpty()) || (how != "password" && (!needsClient || clientId.isNotBlank())))
-            Btn(if (found == null) "Continuer" else if (busy && how != "password") "En attente du navigateur…" else "Se connecter", Modifier.fillMaxWidth(), enabled = ready) { if (found == null) find() else connect() }
+            Btn(if (found == null) "Continuer" else if (busy && how != "password") "En attente du navigateur…" else if (how == "password") "Se connecter" else "Se connecter avec ${NAMES[how]}", Modifier.fillMaxWidth(), enabled = ready) { if (found == null) find() else connect() }
             Help("Mots de passe chiffrés par la puce de sécurité du téléphone.")
         }
     }

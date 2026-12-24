@@ -198,6 +198,20 @@ class ScreensTest {
         until { ui.onAllNodesWithText("Mot de passe refusé.").fetchSemanticsNodes().isNotEmpty() }
     }
 
+    @Test fun connexionGoogleEnUnBouton() {
+        val f = start(Fake(Config())).apply { googleReady = true }
+        text("Ajouter un compte").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("moi@gmail.com")
+        text("Continuer").performClick()
+        until { ui.onAllNodesWithText("Se connecter avec Google").fetchSemanticsNodes().isNotEmpty() }
+        text("Identifiant client").assertDoesNotExist()
+        shot("google")
+        text("Se connecter avec Google").performClick()
+        until { f.last("add_oauth_account") != null }
+        assertTrue(f.last("add_oauth_account")!!.contains("\"auth\":\"google\""))
+        assertNull(f.last("set_settings"))
+    }
+
     @Test fun reglagesEtExport() {
         val f = start()
         s.open(Screen.Settings)

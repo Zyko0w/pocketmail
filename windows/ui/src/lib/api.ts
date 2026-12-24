@@ -43,7 +43,7 @@ export interface Query {
 export interface Cursor { source: Source, before: number }
 export interface Page { rows: Row[], next: Cursor[] | null, errors: { account: string, code: string, message: string }[] }
 export interface Provider {
-  name: string, imap: Server, smtp: Server, username: string, auth: AuthKind[], hint: string, helpUrl: string | null, certain: boolean
+  name: string, imap: Server, smtp: Server, username: string, auth: AuthKind[], ready: AuthKind[], hint: string, helpUrl: string | null, certain: boolean
 }
 export interface Picked { id: string, name: string, size: number }
 export interface Forwarded { message: MsgRef, part: string, name: string, mime: string }

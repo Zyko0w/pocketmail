@@ -71,6 +71,11 @@ jobs:
       - run: cargo test --workspace --locked
       - run: npx tauri build -- --locked
         working-directory: windows
+        # Inscription chez Google et Microsoft (voir docs/connexion-google.md).
+        env:
+          POCKETMAIL_GOOGLE_ID: ${{ secrets.POCKETMAIL_GOOGLE_ID }}
+          POCKETMAIL_GOOGLE_SECRET: ${{ secrets.POCKETMAIL_GOOGLE_SECRET }}
+          POCKETMAIL_MICROSOFT_ID: ${{ secrets.POCKETMAIL_MICROSOFT_ID }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketMail-Windows
@@ -108,6 +113,9 @@ jobs:
         working-directory: android
         env:
           KEYSTORE: ${{ secrets.POCKETMAIL_KEYSTORE_BASE64 }}
+          POCKETMAIL_GOOGLE_ID: ${{ secrets.POCKETMAIL_GOOGLE_ID }}
+          POCKETMAIL_GOOGLE_SECRET: ${{ secrets.POCKETMAIL_GOOGLE_SECRET }}
+          POCKETMAIL_MICROSOFT_ID: ${{ secrets.POCKETMAIL_MICROSOFT_ID }}
           POCKETMAIL_KEYSTORE_PASSWORD: ${{ secrets.POCKETMAIL_KEYSTORE_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE" ]; then

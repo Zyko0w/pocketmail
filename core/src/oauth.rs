@@ -25,6 +25,22 @@ pub struct Client {
     pub secret: Option<String>,
 }
 
+/// Inscription de Pocket Mail chez Google ou Microsoft, fournie à la compilation. Google précise
+/// que le code « secret » d'une application installée n'en est pas un ; il reste hors du dépôt.
+pub fn built_in(kind: AuthKind) -> Option<Client> {
+    let (id, secret) = match kind {
+        AuthKind::Google => (
+            option_env!("POCKETMAIL_GOOGLE_ID"),
+            option_env!("POCKETMAIL_GOOGLE_SECRET"),
+        ),
+        AuthKind::Microsoft => (option_env!("POCKETMAIL_MICROSOFT_ID"), None),
+        AuthKind::Password => (None, None),
+    };
+    let id = id.map(str::trim).filter(|s| !s.is_empty())?.to_string();
+    let secret = secret.map(|s| s.trim().to_string());
+    Some(Client { kind, id, secret })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tokens {
     pub access_token: String,

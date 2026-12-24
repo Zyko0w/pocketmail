@@ -76,7 +76,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class Page(val rows: List<Row>, val next: List<Cursor>? = null, val errors: List<SourceError> = emptyList())
 @Serializable data class Arrivals(val top: Long, val rows: List<Row>)
 @Serializable data class Provider(
-    val name: String, val imap: Server, val smtp: Server, val username: String, val auth: List<String>, val hint: String = "",
+    val name: String, val imap: Server, val smtp: Server, val username: String, val auth: List<String>, val ready: List<String> = emptyList(), val hint: String = "",
     val helpUrl: String? = null, val certain: Boolean = true,
 )
 @Serializable data class Forwarded(val message: MsgRef, val part: String, val name: String, val mime: String)

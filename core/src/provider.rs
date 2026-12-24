@@ -18,6 +18,8 @@ pub struct Provider {
     pub username: String,
     /// Méthodes possibles, la recommandée en premier.
     pub auth: Vec<AuthKind>,
+    /// Connexions par navigateur utilisables sans rien configurer.
+    pub ready: Vec<AuthKind>,
     pub hint: String,
     pub help_url: Option<String>,
     /// Faux si les serveurs sont devinés et doivent être vérifiés.
@@ -199,6 +201,7 @@ pub fn preset(email: &str) -> Result<Option<Provider>> {
             smtp: server(p.smtp),
             username: email.trim().into(),
             auth: p.auth.to_vec(),
+            ready: vec![],
             hint: p.hint.into(),
             help_url: p.help.map(Into::into),
             certain: true,
@@ -225,6 +228,7 @@ pub async fn discover(http: &reqwest::Client, email: &str) -> Result<Provider> {
         smtp: server((&format!("smtp.{domain}"), 465, Tls)),
         username: email.trim().into(),
         auth: vec![Password],
+        ready: vec![],
         hint: "Serveurs non répertoriés : vérifiez les adresses ci-dessous.".into(),
         help_url: None,
         certain: false,
@@ -330,6 +334,7 @@ fn parse_ispdb(xml: &str, email: &str) -> Option<Provider> {
             user
         },
         auth,
+        ready: vec![],
         hint: String::new(),
         help_url: None,
         certain: true,

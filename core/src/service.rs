@@ -103,7 +103,15 @@ impl MailService {
     // ---- Comptes -----------------------------------------------------------------------
 
     pub async fn discover(&self, email: &str) -> Result<provider::Provider> {
-        provider::discover(&self.http, email).await
+        let mut p = provider::discover(&self.http, email).await?;
+        for &kind in &p.auth {
+            if kind != AuthKind::Password && !self.oauth_client(kind)?.id.is_empty() {
+                p.ready.push(kind);
+            }
+        }
+        // Le bouton « Se connecter avec… » d'abord, s'il marche sans réglage.
+        p.auth.sort_by_key(|k| !p.ready.contains(k));
+        Ok(p)
     }
 
     /// Vérifie IMAP et SMTP, puis enregistre le compte.
@@ -262,6 +270,15 @@ impl MailService {
 
     fn oauth_client(&self, kind: AuthKind) -> Result<oauth::Client> {
         let s = self.config.get().settings;
+        // Sans identifiant personnel dans les réglages : celui intégré à la compilation.
+        if let Some(c) = oauth::built_in(kind)
+            && match kind {
+                AuthKind::Google => s.google_client_id.is_empty(),
+                _ => s.microsoft_client_id.is_empty(),
+            }
+        {
+            return Ok(c);
+        }
         Ok(match kind {
             AuthKind::Google => oauth::Client {
                 kind,

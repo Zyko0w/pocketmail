@@ -55,7 +55,7 @@ export function installDemo (): void {
     move_messages: ({ messages, folder }: { messages: MsgRef[], folder: string }) => { for (const m of messages) (rows.find(is(m)) as Row).folder = folder },
     clean_html: ({ html }: { html: string }) => html, suggest: () => [{ name: 'Inès Caron', email: 'ines@studio-nord.fr' }], set_settings: () => null, set_rules: () => null,
     save_draft: () => ({ account: 'a', folder: 'Drafts', uid: 1 }), send: () => 'x1', cancel_send: () => true,
-    discover: ({ email }: { email: string }) => ({ name: 'Gmail', imap: server('imap.gmail.com', 993), smtp: server('smtp.gmail.com', 465), username: email, auth: ['password', 'google'], hint: 'Activez la validation en deux étapes, puis créez un mot de passe d’application.', helpUrl: 'https://myaccount.google.com/apppasswords', certain: true })
+    discover: ({ email }: { email: string }) => ({ name: 'Gmail', imap: server('imap.gmail.com', 993), smtp: server('smtp.gmail.com', 465), username: email, auth: ['google', 'password'], ready: ['google'], hint: 'Activez la validation en deux étapes, puis créez un mot de passe d’application.', helpUrl: 'https://myaccount.google.com/apppasswords', certain: true })
   }
   mockIPC((cmd, args) => (handlers[cmd] ?? (() => null))(args), { shouldMockEvents: true })
 }

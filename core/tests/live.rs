@@ -532,3 +532,17 @@ async fn mcp(s: &Arc<MailService>, a: &Account, b: &Account) {
     assert!(call("mail_send", w.clone()).await.0);
     assert!(!call("mail_create_draft", w).await.0);
 }
+
+/// Sans réseau : le bouton Google passe en premier dès qu'une inscription existe.
+#[tokio::test]
+async fn google_button_comes_first_once_registered() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let s = MailService::open(dir.path().join("c.json"), store).unwrap();
+    let mut settings = s.config.get().settings;
+    settings.google_client_id = "id.apps.googleusercontent.com".into();
+    s.set_settings(settings).unwrap();
+    let p = s.discover("moi@gmail.com").await.unwrap();
+    assert_eq!(p.auth, [AuthKind::Google, AuthKind::Password]);
+    assert_eq!(p.ready, [AuthKind::Google]);
+}
