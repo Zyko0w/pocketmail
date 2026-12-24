@@ -17,7 +17,7 @@ expect_used = "warn"
 
 [dependencies]
 jni = { version = "0.22", default-features = false }
-pocketmail-core = { path = "../core", default-features = false }
+pocketmail-core = { path = "../../core", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }

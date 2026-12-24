@@ -23,15 +23,20 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: windows/package-lock.json
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - run: npm ci
+        working-directory: windows
       - run: npm audit --audit-level=high
+        working-directory: windows
       - run: npm run check
+        working-directory: windows
       - run: npm test
+        working-directory: windows
       - run: cargo fmt --all --check
       - run: cargo clippy -p pocketmail-core --all-targets --locked -- -D warnings
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dovecot-imapd
@@ -39,7 +44,7 @@ jobs:
       - name: Tests du cœur
         run: |
           sudo systemctl stop dovecot || true
-          sudo crates/core/tests/dovecot.sh start /var/tmp/dovecot
+          sudo core/tests/dovecot.sh start /var/tmp/dovecot
           POCKETMAIL_LIVE=1 cargo test -p pocketmail-core --locked
 
   windows:
@@ -52,16 +57,20 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: windows/package-lock.json
       - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
         with:
           toolchain: stable
           components: clippy
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
       - run: npm ci
+        working-directory: windows
       - run: npm run build
+        working-directory: windows
       - run: cargo clippy -p pocketmail --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       - run: npx tauri build -- --locked
+        working-directory: windows
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketMail-Windows
@@ -92,7 +101,7 @@ jobs:
         working-directory: android
         run: |
           sudo systemctl stop dovecot || true
-          sudo ../crates/core/tests/dovecot.sh start /var/tmp/dovecot
+          sudo ../core/tests/dovecot.sh start /var/tmp/dovecot
           POCKETMAIL_LIVE=1 ./gradlew :app:testDebugUnitTest :app:lintDebug
       # Clé de signature : secrets POCKETMAIL_KEYSTORE_BASE64 et POCKETMAIL_KEYSTORE_PASSWORD (voir docs/android.md).
       - name: APK

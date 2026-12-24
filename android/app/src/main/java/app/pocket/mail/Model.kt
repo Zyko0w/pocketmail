@@ -2,7 +2,7 @@ package app.pocket.mail
 
 import kotlinx.serialization.Serializable
 
-// Miroir de crates/core/src/model.rs.
+// Miroir de core/src/model.rs.
 
 @Serializable data class Failure(val code: String, val message: String)
 @Serializable data class Server(val host: String = "", val port: Int = 993, val security: String = "tls")

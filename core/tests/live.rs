@@ -1,5 +1,5 @@
 //! Tests contre un vrai serveur IMAP. Lancés si `POCKETMAIL_LIVE=1` :
-//!   crates/core/tests/dovecot.sh start /tmp/dove && POCKETMAIL_LIVE=1 cargo test --test live
+//!   core/tests/dovecot.sh start /tmp/dove && POCKETMAIL_LIVE=1 cargo test --test live
 #![expect(clippy::unwrap_used, reason = "tests")]
 
 use std::{sync::Arc, time::Duration};

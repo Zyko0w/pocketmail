@@ -1,4 +1,4 @@
-// Types et appels vers le cœur Rust (crates/core/src/model.rs).
+// Types et appels vers le cœur Rust (core/src/model.rs).
 import { invoke } from '@tauri-apps/api/core'
 
 export type Role = 'inbox' | 'flagged' | 'drafts' | 'sent' | 'archive' | 'junk' | 'trash' | 'all'

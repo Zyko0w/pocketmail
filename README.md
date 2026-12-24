@@ -30,19 +30,27 @@ L'installateur Windows n'est pas signé : Windows affiche « Éditeur inconnu »
 
 ## Développer
 
+```
+core/       cœur commun en Rust : IMAP, SMTP, règles, chiffrement, MCP
+windows/    application Windows (Tauri : src-tauri en Rust, ui en Svelte)
+android/    application Android (Kotlin : app, et rust pour le lien avec le cœur)
+docs/       guides
+```
+
 ```sh
-npm ci
+cd windows && npm ci
 npm run tauri dev     # application
 npm run dev           # interface seule, avec des données fictives : http://localhost:1430
 npm test && npm run check
-cargo test -p pocketmail-core
+
+cargo test -p pocketmail-core                  # depuis la racine
 cd android && ./gradlew :app:assembleRelease   # APK (SDK et NDK Android requis)
 ```
 
-Le cœur (`crates/core`) ne dépend d'aucune interface : `src-tauri` et `ui` font l'application Windows, `crates/android` et `android` celle du téléphone. Tests contre un vrai serveur IMAP, sous Linux :
+Le cœur ne dépend d'aucune interface. Tests contre un vrai serveur IMAP, sous Linux :
 
 ```sh
-sudo crates/core/tests/dovecot.sh start /var/tmp/dovecot
+sudo core/tests/dovecot.sh start /var/tmp/dovecot
 POCKETMAIL_LIVE=1 cargo test -p pocketmail-core --test live
 ```
 

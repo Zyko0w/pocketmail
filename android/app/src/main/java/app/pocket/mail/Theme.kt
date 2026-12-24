@@ -60,7 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 
-/** Même système visuel que l'application Windows (ui/src/app.css). */
+/** Même système visuel que l'application Windows (windows/ui/src/app.css). */
 class Palette(
     val dark: Boolean, val bg: Color, val surface: Color, val raised: Color, val high: Color, val line: Color, val border: Color, val strong: Color,
     val text: Color, val muted: Color, val dim: Color, val accent: Color, val accentText: Color, val soft: Color,

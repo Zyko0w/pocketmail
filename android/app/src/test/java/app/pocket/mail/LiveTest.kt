@@ -23,7 +23,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config as Robo
 import org.robolectric.shadows.ShadowLooper
 
-/** Kotlin, JNI et cœur Rust réels, face à Dovecot. Lancé si `POCKETMAIL_LIVE=1` (voir crates/core/tests/dovecot.sh). */
+/** Kotlin, JNI et cœur Rust réels, face à Dovecot. Lancé si `POCKETMAIL_LIVE=1` (voir core/tests/dovecot.sh). */
 @RunWith(RobolectricTestRunner::class)
 @Robo(sdk = [36], application = android.app.Application::class)
 class LiveTest {
