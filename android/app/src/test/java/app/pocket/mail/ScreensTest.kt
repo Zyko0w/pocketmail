@@ -1,0 +1,228 @@
+package app.pocket.mail
+
+import android.graphics.Bitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule as TestRule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config as Robo
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Robo(sdk = [36], qualifiers = "fr-w400dp-h860dp-xxhdpi", application = android.app.Application::class)
+class ScreensTest {
+    @get:TestRule val ui = createComposeRule()
+    private lateinit var s: State
+
+    private fun start(fake: Fake = Fake()): Fake {
+        s = State(Api(fake), CoroutineScope(SupervisorJob() + Dispatchers.Main))
+        s.reload()
+        ui.setContent { PocketTheme(s.config.settings.theme) { Root(s) } }
+        until { s.ready && !s.loading }
+        return fake
+    }
+
+    private fun until(what: () -> Boolean) = ui.waitUntil(5000) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); what() }
+    private fun shot(name: String) {
+        ui.waitForIdle()
+        val f = File("build/shots/$name.png").apply { parentFile!!.mkdirs() }
+        f.outputStream().use { ui.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    private fun text(t: String) = ui.onNodeWithText(t)
+    private fun icon(t: String) = ui.onNodeWithContentDescription(t)
+
+    @Test fun accueil() {
+        start(Fake(Config()))
+        text("Ajouter un compte").assertExists()
+        shot("accueil")
+    }
+
+    @Test fun listeEtDossiers() {
+        start()
+        text("Maman").assertExists()
+        // Deux messages d'une même conversation : une seule ligne, dépliable.
+        ui.onAllNodesWithText("Hugo Petit").assertCountIs(0)
+        shot("liste")
+        icon("Dossiers").performClick()
+        ui.waitForIdle()
+        shot("dossiers")
+    }
+
+    @Test fun filtreNonLus() {
+        val f = start()
+        text("Non lus").performClick()
+        until { f.last("list")!!.contains("\"unread\":true") && !s.loading }
+        text("Banque").assertDoesNotExist()
+    }
+
+    @Test fun rechercheAuClavier() {
+        val f = start()
+        icon("Rechercher").performTextInput("de:zoe devis")
+        icon("Rechercher").performImeAction()
+        until { f.last("list")!!.contains("\"from\":\"zoe\"") }
+        assertTrue(f.last("list")!!.contains("\"text\":\"devis\""))
+    }
+
+    @Test fun glisserArchiveOuSupprime() {
+        val f = start()
+        text("Maman").performTouchInput { swipeRight(startX = 0f, endX = 1000f) }
+        until { f.last("move_to_role") != null }
+        assertTrue(f.last("move_to_role")!!.let { it.contains("\"archive\"") && it.contains("\"uid\":96") })
+        text("Maman").assertDoesNotExist()
+        text("Banque").performTouchInput { swipeLeft(startX = 1000f, endX = 0f) }
+        until { f.last("move_to_role")!!.contains("\"trash\"") }
+        assertTrue(f.last("move_to_role")!!.contains("\"uid\":95"))
+    }
+
+    @Test fun selectionMultiple() {
+        val f = start()
+        text("Maman").performTouchInput { longClick() }
+        text("Banque").performClick()
+        assertEquals(2, s.picked.size)
+        shot("selection")
+        icon("Archiver").performClick()
+        until { f.last("move_to_role") != null }
+        assertTrue(f.last("move_to_role")!!.let { it.contains("96") && it.contains("95") })
+        assertTrue(s.picked.isEmpty())
+    }
+
+    @Test fun lectureEtReponse() {
+        val f = start()
+        text("Inès Caron").performClick()
+        until { ui.onAllNodesWithText("maquettes-v3.pdf").fetchSemanticsNodes().isNotEmpty() }
+        ui.mainClock.advanceTimeBy(1500)
+        shot("lecture")
+        until { f.last("mark") != null }
+        assertTrue(f.last("mark")!!.contains("\"seen\""))
+        text("À tous").performClick()
+        val d = (s.stack.last() as Screen.Write).draft
+        assertEquals(listOf("ines@studio-nord.fr"), d.to.map { it.email })
+        shot("reponse")
+    }
+
+    @Test fun messageSuspect() {
+        val f = start()
+        text("Banque").performClick()
+        until { ui.onAllNodesWithText("Expéditeur non authentifié", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        shot("suspect")
+        text("Afficher").performClick()
+        until { f.last("message")!!.contains("\"images\":true") }
+    }
+
+    @Test fun envoiPuisAnnulation() {
+        val f = start()
+        icon("Nouveau message").performClick()
+        text("Envoyer").performClick()
+        until { s.notice?.bad == true }
+        icon("À").performTextInput("zoe@x.fr,")
+        icon("Objet").performTextInput("Coucou")
+        icon("Message").performTextInput("Voir la pièce jointe")
+        shot("redaction")
+        text("Envoyer").performClick()
+        text("Pièce jointe oubliée ?").assertExists()
+        text("Envoyer quand même").performClick()
+        until { s.notice?.action == "Annuler" }
+        shot("annuler")
+        text("Annuler").performClick()
+        assertNull(f.last("send"))
+        text("Coucou").assertExists()
+        // Deuxième envoi : quitter l'application le déclenche tout de suite.
+        text("Envoyer").performClick()
+        text("Envoyer quand même").performClick()
+        ui.runOnIdle { s.flush() }
+        until { f.last("send") != null }
+        assertTrue(f.last("send")!!.contains("zoe@x.fr"))
+    }
+
+    @Test fun echecEnvoiGardeLeMessage() {
+        val f = start()
+        s.write(listOf(Person(email = "zoe@x.fr")), "Test")
+        f.fail = Failure("network", "Serveur injoignable.")
+        text("Envoyer").performClick()
+        ui.runOnIdle { s.flush() }
+        until { s.notice?.action == "Rouvrir" }
+        text("Rouvrir").performClick()
+        assertTrue(s.stack.last() is Screen.Write)
+    }
+
+    @Test fun fermerGardeLeBrouillon() {
+        val f = start()
+        icon("Nouveau message").performClick()
+        icon("Objet").performTextInput("À finir")
+        icon("Fermer et garder le brouillon").performClick()
+        until { s.stack.size == 1 }
+        assertTrue(f.last("save_draft")!!.contains("À finir"))
+    }
+
+    @Test fun ajoutDeCompte() {
+        val f = start(Fake(Config()))
+        text("Ajouter un compte").performClick()
+        ui.onNode(hasSetTextAction()).performTextInput("moi@gmail.com")
+        text("Continuer").performClick()
+        until { f.last("discover") != null && ui.onAllNodesWithText("Se connecter").fetchSemanticsNodes().isNotEmpty() }
+        text("Se connecter").assertIsNotEnabled()
+        ui.onAllNodes(hasSetTextAction())[2].performTextInput("abcd")
+        text("Se connecter").assertIsEnabled()
+        shot("compte")
+        f.fail = Failure("auth", "Mot de passe refusé.")
+        text("Se connecter").performScrollTo().performClick()
+        until { ui.onAllNodesWithText("Mot de passe refusé.").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun reglagesEtExport() {
+        val f = start()
+        s.open(Screen.Settings)
+        ui.waitForIdle()
+        shot("reglages")
+        text("Exporter").performScrollTo().performClick()
+        val fields = ui.onAllNodes(hasSetTextAction())
+        fields[0].performTextInput("un mot de passe")
+        fields[1].performTextInput("un autre")
+        text("Me l’envoyer par mail").assertIsNotEnabled()
+        ui.onAllNodes(hasSetTextAction())[1].performSemanticsReplace("un mot de passe")
+        shot("export")
+        text("Me l’envoyer par mail").performScrollTo().performClick()
+        until { f.last("mail_export") != null }
+        assertTrue(f.last("mail_export")!!.contains("\"account\":\"a\""))
+        text("Clair").performScrollTo().performClick()
+        until { f.last("set_settings").orEmpty().contains("\"light\"") }
+        s.back()
+        shot("liste-claire")
+        assertFalse(s.config.settings.theme == "dark")
+    }
+
+    private fun androidx.compose.ui.test.SemanticsNodeInteraction.performSemanticsReplace(t: String) {
+        fetchSemanticsNode().config[SemanticsActions.SetText].action!!.invoke(androidx.compose.ui.text.AnnotatedString(t))
+        ui.waitForIdle()
+    }
+    private fun androidx.compose.ui.test.SemanticsNodeInteractionCollection.assertCountIs(n: Int) = assertEquals(n, fetchSemanticsNodes().size)
+}

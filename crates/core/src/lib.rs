@@ -10,6 +10,7 @@ pub mod compose;
 pub mod config;
 pub mod error;
 pub mod imap;
+#[cfg(feature = "mcp")]
 pub mod mcp;
 pub mod mime;
 pub mod model;

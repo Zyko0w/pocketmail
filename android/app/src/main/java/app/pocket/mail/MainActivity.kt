@@ -1,0 +1,116 @@
+package app.pocket.mail
+
+import android.Manifest
+import android.content.Intent
+import android.net.MailTo
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private val app get() = application as App
+
+    override fun onCreate(saved: Bundle?) {
+        super.onCreate(saved)
+        enableEdgeToEdge()
+        if (!app.state.ready) app.state.reload()
+        if (saved == null) mailto(intent)
+        setContent {
+            val s = app.state
+            val theme = s.config.settings.theme
+            LaunchedEffect(theme) {
+                val bars = if (theme == "dark") SystemBarStyle.dark(0) else if (theme == "light") SystemBarStyle.light(0, 0x40000000) else SystemBarStyle.auto(0, 0x40000000)
+                enableEdgeToEdge(bars, bars)
+            }
+            LaunchedEffect(s.config.accounts.isNotEmpty()) {
+                if (Build.VERSION.SDK_INT >= 33 && s.config.accounts.isNotEmpty() && s.config.settings.notifications) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+            }
+            PocketTheme(theme) { Root(s) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); mailto(intent) }
+
+    private fun mailto(i: Intent?) {
+        val uri = i?.dataString?.takeIf { it.startsWith("mailto:", true) } ?: return
+        val m = runCatching { MailTo.parse(uri) }.getOrNull() ?: return
+        app.scope.launchWhenReady(app.state) { app.state.write(people(m.to.orEmpty()), m.subject.orEmpty()) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        app.visible = true
+        app.state.run { app.api.raw("watch") { arg("on", true) } }
+        if (app.state.ready) app.state.refresh()
+    }
+
+    /** Hors écran, plus aucune connexion ouverte : la relève périodique prend le relais. */
+    override fun onStop() {
+        super.onStop()
+        app.visible = false
+        app.state.flush()
+        app.state.sending?.takeIf { it.isActive }?.let { job -> app.scope.launch { Hold.during(app, "Envoi du message…") { job.join() } } }
+        app.state.run { app.api.raw("watch") { arg("on", false) } }
+    }
+}
+
+@Composable
+fun Root(s: State) = Box(Modifier.fillMaxSize().background(c.bg)) {
+    BackHandler(s.stack.size > 1 && s.stack.last() !is Screen.Write) { s.back() }
+    when (val top = s.stack.last()) {
+        Screen.List -> if (!s.ready) Unit else if (s.config.accounts.isEmpty()) Welcome(s) else ListScreen(s)
+        is Screen.Read -> ReadScreen(s, top.row)
+        is Screen.Write -> WriteScreen(s, top)
+        is Screen.AddAccount -> AccountScreen(s, top.existing)
+        Screen.Settings -> SettingsScreen(s)
+    }
+    AnimatedVisibility(s.notice != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp)) {
+        val n = s.notice ?: return@AnimatedVisibility
+        Row(
+            Modifier.fillMaxWidth().clip(radius).background(c.high).border(1.dp, if (n.bad) c.bad else c.strong, radius).padding(start = 14.dp, end = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+        ) {
+            Ic(if (n.bad) Icons.warning else Icons.check, tint = if (n.bad) c.bad else c.ok, size = 18.dp)
+            Text(n.text, Modifier.weight(1f).padding(vertical = 13.dp), fontSize = 14.sp)
+            if (n.action != null) TextButton({ s.notice = null; n.run() }) { Text(n.action, color = c.accentText, fontWeight = FontWeight.SemiBold) }
+        }
+    }
+    s.ask?.let { a ->
+        AlertDialog(
+            onDismissRequest = { s.ask = null }, shape = radiusLarge, containerColor = c.raised,
+            title = { Text(a.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }, text = { Text(a.text) },
+            confirmButton = { TextButton({ s.ask = null; a.run() }) { Text(a.ok, color = if (a.danger) c.bad else c.accentText) } },
+            dismissButton = { TextButton({ s.ask = null }) { Text("Annuler", color = c.text) } },
+        )
+    }
+}

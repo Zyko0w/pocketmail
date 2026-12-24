@@ -1,0 +1,7 @@
+<!-- Même dessin que app-icon.svg, réduit à la zone visible des icônes adaptatives. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="1024" android:viewportHeight="1024">
+    <group android:pivotX="512" android:pivotY="512" android:scaleX="0.78" android:scaleY="0.78">
+        <path android:fillColor="#FFFFFF" android:pathData="M300 268H724Q772 268 772 316V548Q772 626 708 674L560 786Q512 822 464 786L316 674Q252 626 252 548V316Q252 268 300 268Z" />
+        <path android:pathData="M340 392L476 510Q512 540 548 510L684 392" android:strokeColor="#2F6AF5" android:strokeWidth="68" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
+</vector>

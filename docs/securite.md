@@ -20,4 +20,15 @@ WebView2 tourne en navigation privée. Windows peut toutefois écrire de la mém
 - **Export** : Argon2id (64 Mio) et XChaCha20-Poly1305. Les jetons Google et Microsoft n'y figurent pas.
 - **OAuth** : navigateur du système, PKCE et `state`, retour sur `localhost`.
 
+## Sur Android
+
+- **Mots de passe** : chiffrés en AES-256-GCM par une clé du Keystore Android, qui ne sort jamais de la puce de sécurité.
+- **Mails** : en mémoire seulement. Aucune sauvegarde de l'application dans le nuage.
+- **Certificats** : vérifiés par Android. HTTP est interdit, sauf pour les listes de révocation signées des autorités.
+- **Affichage** : même nettoyage en Rust, WebView sans script, sans cache, sans accès aux fichiers, sans réseau hors images autorisées.
+- **Autorisations** : réseau, notifications, et reprise de la relève au démarrage. Ni contacts, ni stockage.
+- **Écran verrouillé** : les notifications ne montrent ni expéditeur ni objet si vous masquez le contenu sensible dans Android.
+
+## Limite
+
 Les mots de passe sont protégés par votre session Windows : un logiciel malveillant qui tourne dans cette session pourrait les lire.

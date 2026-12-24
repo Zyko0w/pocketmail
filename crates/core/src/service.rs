@@ -85,6 +85,7 @@ impl MailService {
     pub fn open(config: impl Into<PathBuf>, secrets: Arc<dyn SecretStore>) -> Result<Self> {
         tls::init();
         let http = reqwest::Client::builder()
+            .use_preconfigured_tls(tls::system()?)
             .https_only(true)
             .timeout(Duration::from_secs(20))
             .build()

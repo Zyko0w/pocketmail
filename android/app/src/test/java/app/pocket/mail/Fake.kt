@@ -1,0 +1,52 @@
+package app.pocket.mail
+
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
+
+/** Moteur factice : données fixes, et journal des commandes reçues. */
+class Fake(private var config: Config = sample) : Engine {
+    val calls = java.util.Collections.synchronizedList(mutableListOf<Pair<String, String>>())
+    var fail: Failure? = null
+    fun last(cmd: String) = calls.toList().lastOrNull { it.first == cmd }?.second
+
+    private inline fun <reified T> ok(v: T) = byteArrayOf(0) + json.encodeToString(v).encodeToByteArray()
+
+    override fun call(cmd: String, args: ByteArray, blob: ByteArray): ByteArray {
+        val text = args.decodeToString()
+        calls += cmd to text
+        val a = json.decodeFromString<JsonObject>(text)
+        fail?.takeIf { cmd !in setOf("bootstrap", "folders", "list") }?.let { return byteArrayOf(2) + json.encodeToString(it).encodeToByteArray() }
+        return when (cmd) {
+            "bootstrap" -> ok(config)
+            "folders" -> ok(folders)
+            "list" -> ok(Page(rows.filter { r -> !text.contains("\"unread\":true") || !r.seen }))
+            "message" -> ok(if (text.contains("\"uid\":95")) phishing else message)
+            "save_draft" -> ok(MsgRef("a", "Drafts", 7))
+            "suggest" -> ok(listOf(Person("Inès Caron", "ines@studio-nord.fr")))
+            "discover" -> ok(Provider(if (a["email"]!!.jsonPrimitive.content.endsWith("gmail.com")) "Gmail" else "Studio Nord", Server("imap.gmail.com"), Server("smtp.gmail.com", 465), "moi", listOf("password", "google"), "Gmail demande un mot de passe d’application.", "https://myaccount.google.com/apppasswords"))
+            "export" -> byteArrayOf(1, 9, 9)
+            else -> ok<String?>(null)
+        }
+    }
+
+    companion object {
+        private const val NOW = 1_798_100_000L
+        val sample = Config(
+            listOf(Account("a", "camille@gmail.com", "Camille", "Perso", "#2f6af5", signature = "Camille"), Account("b", "c.martin@studio-nord.fr", "Camille", "Studio Nord", "#e59a2f")),
+            Settings(theme = "dark"), listOf(Rule("r", "Ranger les factures", true)),
+        )
+        val folders = listOf(Folder("INBOX", listOf("INBOX"), "inbox", unread = 4), Folder("Archive", listOf("Archive"), "archive"), Folder("Drafts", listOf("Drafts"), "drafts"), Folder("Trash", listOf("Trash"), "trash"), Folder("Factures", listOf("Factures"), unread = 1), Folder("Voyages", listOf("Voyages")))
+        private val lines = listOf(
+            Triple(Person("Inès Caron", "ines@studio-nord.fr"), "Maquettes de la page d’accueil", "b"), Triple(Person("SNCF Connect", "info@sncf.fr"), "Votre billet Paris → Lyon du 28 décembre", "a"),
+            Triple(Person("Hugo Petit", "hugo@studio-nord.fr"), "Re: Maquettes de la page d’accueil", "b"), Triple(Person("Free Mobile", "factures@free.fr"), "Votre facture de décembre est disponible", "a"),
+            Triple(Person("Maman", "maman@orange.fr"), "Menu du réveillon", "a"), Triple(Person("Banque", "alerte@banque-secure.info"), "Votre compte sera suspendu", "a"),
+            Triple(Person("Lettre Design", "hello@lettre.design"), "Dix interfaces à étudier cette semaine", "a"), Triple(Person("Léa Robin", "lea@client.fr"), "Devis signé", "b"),
+        )
+        val rows = List(24) { i ->
+            val (from, subject, account) = lines[i % 8]
+            Row(account, "INBOX", 100L - i, if (i < 8) from else Person("Atelier n° $i"), listOf(Person("Camille", "camille@gmail.com"), Person("Hugo Petit", "hugo@studio-nord.fr")), subject = if (i < 8) subject else "$subject ($i)", date = NOW - i * 7200, messageId = "m$i", references = if (i == 0) listOf("m2") else emptyList(), hasAttachments = i % 4 == 0, seen = i > 4, flagged = i == 4, answered = i == 7, tags = if (i == 0) listOf("\$label2") else emptyList())
+        }
+        val message = Message(text = "Bonjour Camille,\n\nVoici les maquettes de la page d’accueil. La version B me semble la plus claire, surtout sur téléphone.\n\nOn en parle demain à 10 h ?\n\nInès", attachments = listOf(Attachment("2", "maquettes-v3.pdf", "application/pdf", 2_400_000)), dmarc = "pass")
+        val phishing = Message(text = "Cliquez vite.", blockedImages = 3, dmarc = "fail")
+    }
+}

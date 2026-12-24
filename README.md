@@ -1,9 +1,9 @@
 # Pocket Mail
 
-Client mail pour Windows, léger et rapide, écrit en Rust. Toutes vos boîtes au même endroit, **sans copier aucun mail sur le PC**.
+Client mail pour Windows et Android, léger et rapide, avec un cœur commun en Rust. Toutes vos boîtes au même endroit, **sans copier aucun mail sur l’appareil**.
 
 - **Gmail, Outlook, Yahoo, iCloud, Orange, Free, SFR…** et toute boîte IMAP. Serveurs trouvés automatiquement.
-- **Rien sur le disque** : les mails viennent du serveur et restent dans un cache en mémoire vive, vidé à la fermeture. Seuls sont enregistrés les comptes et réglages ; les mots de passe vont dans le Gestionnaire d'identification de Windows.
+- **Rien sur le disque** : les mails viennent du serveur et restent dans un cache en mémoire vive, vidé à la fermeture. Seuls sont enregistrés les comptes et réglages ; les mots de passe vont dans le coffre du système (Windows ou Android).
 - **Boîte unifiée**, conversations, recherche (`de:zoe avec:pj est:non-lu`, expressions régulières), étiquettes, règles de tri, brouillons sur le serveur, annulation d'envoi, notifications, zone de notification.
 - **IA** : serveur MCP intégré pour que Claude (ou une autre IA) trie vos mails, avec des permissions que vous choisissez. Désactivé par défaut.
 - **Changer d’appareil** : un fichier chiffré à importer, que l’application peut vous envoyer par mail.
@@ -11,7 +11,9 @@ Client mail pour Windows, léger et rapide, écrit en Rust. Toutes vos boîtes a
 
 ## Installer
 
-Onglet **Actions** du dépôt → dernier *Build* réussi → `PocketMail-Windows`. L'installateur n'est pas signé : Windows affiche « Éditeur inconnu ».
+Onglet **Actions** du dépôt → dernier *Build* réussi → `PocketMail-Windows` ou `PocketMail-Android`.
+
+L'installateur Windows n'est pas signé : Windows affiche « Éditeur inconnu ». Pour le téléphone, voir [Android](docs/android.md).
 
 ## Connecter un compte
 
@@ -34,13 +36,14 @@ npm run tauri dev     # application
 npm run dev           # interface seule, avec des données fictives : http://localhost:1430
 npm test && npm run check
 cargo test -p pocketmail-core
+cd android && ./gradlew :app:assembleRelease   # APK (SDK et NDK Android requis)
 ```
 
-Le cœur (`crates/core`) ne dépend pas de l'interface. Tests contre un vrai serveur IMAP, sous Linux :
+Le cœur (`crates/core`) ne dépend d'aucune interface : `src-tauri` et `ui` font l'application Windows, `crates/android` et `android` celle du téléphone. Tests contre un vrai serveur IMAP, sous Linux :
 
 ```sh
 sudo crates/core/tests/dovecot.sh start /var/tmp/dovecot
 POCKETMAIL_LIVE=1 cargo test -p pocketmail-core --test live
 ```
 
-Voir aussi : [IA et MCP](docs/ia-mcp.md) · [Sécurité](docs/securite.md) · [Comparaison avec Betterbird](docs/betterbird.md)
+Voir aussi : [Android](docs/android.md) · [IA et MCP](docs/ia-mcp.md) · [Sécurité](docs/securite.md) · [Comparaison avec Betterbird](docs/betterbird.md)

@@ -1,0 +1,132 @@
+package app.pocket.mail
+
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.IBinder
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class App : Application() {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val tops by lazy { getSharedPreferences("tops", Context.MODE_PRIVATE) }
+    var visible = false
+    val api = Api { cmd, args, blob -> engine.call(cmd, args, blob) }
+    val state by lazy { State(api, scope, ::remember) }
+
+    /** Le cœur démarre au premier appel, hors du fil principal. */
+    private val engine: Engine by lazy {
+        Core.open(this, Host(this) { text ->
+            val e = json.decodeFromString<Event>(text)
+            scope.launch { state.onEvent(e) }
+        })
+        Engine(Core::call)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java).createNotificationChannels(
+            listOf(
+                NotificationChannel(CHANNEL, "Nouveaux messages", NotificationManager.IMPORTANCE_DEFAULT),
+                NotificationChannel(QUIET, "Travail en cours", NotificationManager.IMPORTANCE_LOW),
+            ),
+        )
+        val job = JobInfo.Builder(1, ComponentName(this, CheckMail::class.java))
+            .setPeriodic(15 * 60_000L).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build()
+        val jobs = getSystemService(JobScheduler::class.java)
+        if (jobs.getPendingJob(1) == null) jobs.schedule(job)
+    }
+
+    private fun remember(account: String, uid: Long) = tops.edit().putLong(account, uid).apply()
+
+    /** Relève en arrière-plan : une connexion brève par compte, puis plus rien. */
+    suspend fun check() {
+        val config: Config = api.ask("bootstrap")
+        for (a in config.accounts.filter { it.enabled && !it.needsAuth }) runCatching {
+            if (!tops.contains(a.id)) {
+                val page: Page = api.ask("list") { arg("sources", listOf(Source(a.id, "INBOX"))); arg("limit", 1) }
+                remember(a.id, page.rows.maxOfOrNull { it.uid } ?: 0)
+                return@runCatching
+            }
+            val new: Arrivals = api.ask("arrivals") { arg("account", a.id); arg("after", tops.getLong(a.id, 0)) }
+            remember(a.id, new.top)
+            if (config.settings.notifications && !visible) notify(a, new.rows.filter { !it.seen })
+        }
+        if (!visible) api.raw("reset")
+    }
+
+    private fun notify(a: Account, rows: List<Row>) {
+        if (rows.isEmpty()) return
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val style = Notification.InboxStyle().setSummaryText(a.title)
+        rows.take(6).forEach { style.addLine("${it.from.who} : ${it.title}") }
+        val n = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_notify).setColor(getColor(R.color.brand))
+            .setContentTitle(if (rows.size == 1) rows[0].from.who else "${rows.size} nouveaux messages")
+            .setContentText(if (rows.size == 1) rows[0].title else rows.take(3).joinToString { it.from.who })
+            .setStyle(style).setContentIntent(open).setAutoCancel(true).setNumber(rows.size)
+            // Écran verrouillé : ni expéditeur ni objet.
+            .setVisibility(Notification.VISIBILITY_PRIVATE).build()
+        getSystemService(NotificationManager::class.java).notify(a.id.hashCode(), n)
+    }
+
+    companion object {
+        private const val CHANNEL = "mails"
+        const val QUIET = "work"
+    }
+}
+
+class CheckMail : JobService() {
+    private var work: Job? = null
+
+    override fun onStartJob(p: JobParameters): Boolean {
+        val app = application as App
+        work = app.scope.launch {
+            runCatching { app.check() }
+            jobFinished(p, false)
+        }
+        return true
+    }
+
+    override fun onStopJob(p: JobParameters): Boolean { work?.cancel(); return true }
+}
+
+/**
+ * Service bref avec notification : sans lui, Android peut geler l'application pendant une connexion
+ * dans le navigateur ou la fin d'un envoi.
+ */
+class Hold : Service() {
+    override fun onBind(i: Intent?): IBinder? = null
+
+    override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
+        val text = i?.getStringExtra("text")
+        if (text == null) { stopSelf(); return START_NOT_STICKY }
+        val n = Notification.Builder(this, App.QUIET).setSmallIcon(R.drawable.ic_notify).setColor(getColor(R.color.brand)).setContentTitle(text).build()
+        // Refusé si l'application n'est déjà plus visible : le travail continue alors sans garantie.
+        runCatching { startForeground(1, n) }.onFailure { stopSelf() }
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(id: Int) = stopSelf()
+
+    companion object {
+        suspend fun <T> during(context: Context, text: String, f: suspend () -> T): T {
+            val service = Intent(context, Hold::class.java).putExtra("text", text)
+            runCatching { context.startService(service) }
+            try { return f() } finally { context.stopService(service) }
+        }
+    }
+}

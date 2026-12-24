@@ -1,0 +1,26 @@
+[package]
+name = "pocketmail-android"
+description = "Pont JNI entre l'application Kotlin et le cœur"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "pocketmail"
+crate-type = ["cdylib"]
+
+# Seule crate autorisée à utiliser `unsafe` : JNI impose `#[unsafe(no_mangle)]`.
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[dependencies]
+jni = { version = "0.22", default-features = false }
+pocketmail-core = { path = "../core", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-platform-verifier = "0.7"

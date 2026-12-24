@@ -99,6 +99,11 @@ impl ServerCertVerifier for LoopbackVerifier {
     }
 }
 
+/// Configuration vérifiée par le magasin de certificats du système.
+pub fn system() -> Result<ClientConfig> {
+    ClientConfig::with_platform_verifier().map_err(|e| Error::invalid(e.to_string()))
+}
+
 fn config(host: &str) -> Result<ClientConfig> {
     if is_loopback(host) {
         let provider = Arc::new(provider());

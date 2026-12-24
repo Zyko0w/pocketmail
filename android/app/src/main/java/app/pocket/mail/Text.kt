@@ -1,0 +1,103 @@
+package app.pocket.mail
+
+import java.net.URI
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+private fun at(secs: Long) = Instant.ofEpochSecond(secs).atZone(ZoneId.systemDefault())
+private fun pattern(p: String) = DateTimeFormatter.ofPattern(p, Locale.FRENCH)
+
+fun shortDate(secs: Long, today: LocalDate = LocalDate.now()): String {
+    val d = at(secs)
+    return d.format(pattern(if (d.toLocalDate() == today) "HH:mm" else if (d.year == today.year) "d MMM" else "dd/MM/yy"))
+}
+
+fun fullDate(secs: Long): String = at(secs).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(Locale.FRENCH))
+
+fun size(bytes: Long): String = when {
+    bytes < 1024 -> "$bytes o"
+    bytes < 1024 * 1024 -> "${bytes / 1024} Ko"
+    else -> String.format(Locale.FRENCH, "%.1f Mo", bytes / 1048576.0)
+}
+
+private val EMAIL = Regex("[^\\s@<>]+@[^\\s@<>]+\\.[^\\s@<>.]+")
+fun validEmail(s: String) = EMAIL.matches(s)
+
+/** « Jean <j@x.fr>, a@b.c » ; une virgule entre guillemets fait partie du nom. */
+fun people(text: String): List<Person> = Regex("(?:\"[^\"]*\"|[^,;\"])+").findAll(text).map { it.value.trim() }.filter { it.isNotEmpty() }.map {
+    val m = Regex("(.*)<([^>]+)>").matchEntire(it)
+    if (m == null) Person(email = it) else Person(m.groupValues[1].trim().trim('"'), m.groupValues[2].trim())
+}.toList()
+
+fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+fun paragraphs(s: String) = "<p>" + escape(s).replace("\n", "<br>") + "</p>"
+
+/** Filtres courts en plus du texte : « de:zoe avec:pj est:non-lu ». */
+fun query(text: String, filter: String): Query {
+    var q = Query(unread = filter == "unread", flagged = filter == "flagged")
+    val words = Regex("(?:(\\p{L}+):)?(?:\"([^\"]*)\"|(\\S+))").findAll(text).mapNotNull { m ->
+        val value = m.groupValues[2].ifEmpty { m.groupValues[3] }
+        when (m.groupValues[1].lowercase()) {
+            "de" -> q = q.copy(from = value)
+            "a", "à" -> q = q.copy(to = value)
+            "objet" -> q = q.copy(subject = value)
+            "avec" -> q = q.copy(attachments = true)
+            "est" -> q = if (value == "suivi") q.copy(flagged = true) else q.copy(unread = true)
+            "" -> return@mapNotNull value
+            else -> return@mapNotNull m.value
+        }
+        null
+    }.toList()
+    return q.copy(text = words.joinToString(" "))
+}
+
+/** Regroupe les messages d'une conversation (Message-ID et References), sans changer l'ordre. */
+fun threads(rows: List<Row>): List<List<Row>> {
+    val parent = HashMap<String, String>()
+    fun find(x: String): String {
+        var r = x
+        while (true) { val p = parent[r] ?: return r; if (p == r) return r; r = p }
+    }
+    fun id(r: Row) = if (r.messageId.isBlank()) "${r.account}|${r.folder}|${r.uid}" else "${r.account}|${r.messageId}"
+    for (r in rows) for (ref in r.references) {
+        val a = find(id(r)); val b = find("${r.account}|$ref")
+        if (a != b) parent[a] = b
+    }
+    return rows.groupBy { find(id(it)) }.values.toList()
+}
+
+private val SITE = Regex("^(?:https?://)?([\\w-]+(?:\\.[\\w-]+)+)", RegexOption.IGNORE_CASE)
+
+/** Site affiché et site réel, si le lien ment sur sa destination. */
+fun deceptive(shown: String, href: String): Pair<String, String>? {
+    val a = SITE.find(shown.trim())?.groupValues?.get(1)?.lowercase()?.removePrefix("www.") ?: return null
+    val b = runCatching { URI(href).host }.getOrNull()?.lowercase()?.removePrefix("www.") ?: return a to href.take(80)
+    return if (a == b || b.endsWith(".$a")) null else a to b
+}
+
+/** Réponse (`reply`), réponse à tous (`all`) ou transfert (`forward`). Le texte cité est à part. */
+fun reply(row: Row, m: Message, mode: String, me: Account): Pair<Draft, String> {
+    val mine = (me.aliases + me.email).map { it.lowercase() }
+    fun own(p: Person) = p.email.lowercase() in mine
+    val from = (row.to + row.cc).firstOrNull(::own)?.email ?: me.email
+    val body = m.html ?: paragraphs(m.text)
+    fun prefixed(p: String) = if (row.subject.startsWith("$p:", true) || row.subject.startsWith("$p :", true)) row.subject else "$p: ${row.subject}"
+    if (mode == "forward") {
+        val head = "---------- Message transféré ----------\nDe : ${row.from.full}\nDate : ${fullDate(row.date)}\nObjet : ${row.subject}\nÀ : ${row.to.joinToString { it.full }}"
+        val files = m.attachments.filter { !it.inline }.map { Forwarded(row.ref, it.part, it.name, it.mime) }
+        return Draft(me.id, from, subject = prefixed("Tr"), forwarded = files) to paragraphs(head) + body
+    }
+    val target = m.replyTo.ifEmpty { listOf(row.from) }
+    val to = if (target.all(::own)) row.to else target
+    val taken = to.map { it.email.lowercase() }
+    val cc = if (mode == "all") (row.to + row.cc).filter { !own(it) && it.email.lowercase() !in taken }.distinctBy { it.email.lowercase() } else emptyList()
+    val draft = Draft(
+        me.id, from, to, cc, subject = prefixed("Re"), inReplyTo = row.messageId.ifBlank { null },
+        references = row.references + listOf(row.messageId).filter { it.isNotBlank() }, replied = row.ref,
+    )
+    return draft to paragraphs("Le ${fullDate(row.date)}, ${row.from.who} a écrit :") + "<blockquote>$body</blockquote>"
+}
