@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.MailTo
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -39,6 +40,7 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as App
+    private var left = 0L
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -70,14 +72,20 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         app.visible = true
-        app.state.run { app.api.raw("watch") { arg("on", true) } }
-        if (app.state.ready) app.state.refresh()
+        val away = SystemClock.elapsedRealtime() - left
+        app.state.run {
+            // Après une absence, les connexions sont sans doute mortes : autant en ouvrir de neuves.
+            if (left > 0 && away > 60_000) app.api.raw("reset")
+            app.api.raw("watch") { arg("on", true) }
+            if (app.state.ready) app.state.refresh()
+        }
     }
 
     /** Hors écran, plus aucune connexion ouverte : la relève périodique prend le relais. */
     override fun onStop() {
         super.onStop()
         app.visible = false
+        left = SystemClock.elapsedRealtime()
         app.state.flush()
         app.state.sending?.takeIf { it.isActive }?.let { job -> app.scope.launch { Hold.during(app, "Envoi du message…") { job.join() } } }
         app.state.run { app.api.raw("watch") { arg("on", false) } }
