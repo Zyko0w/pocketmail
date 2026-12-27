@@ -4,10 +4,15 @@ set -euo pipefail
 cd "$(dirname "$0")"
 out=build/smoke; mkdir -p $out
 trap 'adb logcat -d > $out/logcat.txt; adb exec-out screencap -p > $out/fin.png' EXIT
+# L'écran d'accueil de l'émulateur se fige parfois : sa fenêtre d'erreur masquerait l'application. Les
+# plantages et blocages de Pocket Mail sont cherchés dans le journal, plus bas.
+adb shell settings put global hide_error_dialogs 1
 ./gradlew -Pabis=x86_64 :app:connectedDebugAndroidTest :app:assembleRelease
 app=app.pocket.mail
 adb uninstall $app >/dev/null 2>&1 || true
 adb install app/build/outputs/apk/release/app-release.apk
+# Ferme une éventuelle fenêtre d'erreur déjà affichée.
+adb shell am force-stop com.google.android.apps.nexuslauncher || true
 adb logcat -c
 adb shell am start -W -n $app/.MainActivity
 
@@ -34,5 +39,5 @@ find_text 'posteo' >/dev/null
 adb exec-out screencap -p > $out/connexion.png
 adb shell dumpsys meminfo $app | grep -E 'TOTAL PSS' || true
 adb shell am start -W -n $app/.MainActivity | grep -E 'TotalTime' || true
-if adb logcat -d | grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLink'; then exit 1; fi
+if adb logcat -d | grep -E 'FATAL EXCEPTION|Fatal signal|UnsatisfiedLink|ANR in app\.pocket\.mail'; then exit 1; fi
 echo OK
