@@ -75,7 +75,7 @@ jobs:
         working-directory: windows
         run: |
           extra=()
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then extra=(--config '{"bundle":{"createUpdaterArtifacts":true}}'); else unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; fi
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then extra=(--config "{\"bundle\":{\"createUpdaterArtifacts\":true},\"plugins\":{\"updater\":{\"pubkey\":\"$POCKETMAIL_UPDATE_PUBKEY\"}}}"); else unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; fi
           npx tauri build "${extra[@]}" -- --locked
         # Inscription chez Google et Microsoft (voir docs/connexion-google.md).
         env:
