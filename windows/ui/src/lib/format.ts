@@ -80,6 +80,9 @@ export function moments (now = new Date()): { name: string, at: Date }[] {
 export const soonDate = (secs: number): string =>
   new Intl.DateTimeFormat('fr', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(secs * 1000))
 
+/** Empreinte lisible à voix haute : groupes de quatre. */
+export const spell = (fingerprint: string): string => fingerprint.replace(/(.{4})(?=.)/g, '$1 ')
+
 export interface Thread { id: string, rows: Row[] }
 
 /** Regroupe les messages d'une même conversation en suivant Message-ID et References. */
@@ -116,7 +119,7 @@ export const escapeHtml = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
 
 export const emptyDraft = (account: string, from: string): Draft => ({
-  account, from, to: [], cc: [], bcc: [], subject: '', html: '', inReplyTo: null, references: [], forwarded: [], replied: null, draft: null
+  account, from, to: [], cc: [], bcc: [], subject: '', html: '', inReplyTo: null, references: [], forwarded: [], replied: null, draft: null, protect: 'none'
 })
 
 const prefixed = (prefix: string, subject: string): string =>
@@ -129,6 +132,8 @@ export function replyDraft (m: MessageView, mode: ReplyMode, mine: string[], sig
   const own = (p: Person): boolean => mine.some((x) => x.toLowerCase() === p.email.toLowerCase())
   const from = [...m.to, ...m.cc].find(own)?.email ?? mine[0] ?? ''
   const d = emptyDraft(m.account, from)
+  // Répondre en clair à un message chiffré en révélerait le contenu cité.
+  if (m.security?.encrypted) d.protect = 'encrypt'
   const body = m.html ?? `<p>${escapeHtml(m.text).replaceAll('\n', '<br>')}</p>`
   const sign = signature ? `<p>${escapeHtml(signature).replaceAll('\n', '<br>')}</p>` : ''
   if (mode === 'forward') {

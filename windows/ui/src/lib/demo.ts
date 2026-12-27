@@ -1,6 +1,6 @@
 // Données fictives pour développer l'interface dans un navigateur. Exclu de l'application.
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
-import type { Account, Folder, Later, MsgRef, Query, Role, Row, Settings, Source, Tag } from './api'
+import type { Account, Folder, Later, MsgRef, OwnKey, Query, Role, Row, Settings, Source, Tag } from './api'
 
 const server = (host: string, port: number) => ({ host, port, security: 'tls' as const })
 const account = (id: string, email: string, label: string, color: string): Account => ({
@@ -16,6 +16,7 @@ const settings: Settings = {
   templates: [{ id: 't', name: 'Accusé de réception', subject: 'Bien reçu', html: '<p>Bonjour,</p><p>Bien reçu, je reviens vers vous.</p>' }],
   favorites: [{ account: 'b', folder: 'Factures' }], watched: [], keepDays: 7, keepMb: 200, cleanLinks: true, sidebarWidth: 240, listWidth: 400
 }
+const ownKeys: OwnKey[] = []
 let later: Later[] = [{ id: 'l1', kind: 'send', account: 'b', folder: 'Drafts', messageId: 'x', at: Date.now() / 1000 + 86_400, title: 'Relance devis' }]
 const roles: [Role | null, string][] = [['inbox', 'INBOX'], ['drafts', 'Drafts'], ['sent', 'Sent'], ['archive', 'Archive'], ['junk', 'Junk'], ['trash', 'Trash'], [null, 'Factures'], [null, 'Voyages']]
 
@@ -52,6 +53,7 @@ export function installDemo (): void {
       const r = rows.find(is(message)) as Row
       const bank = r.from.name === 'Banque'
       return { ...r, replyTo: [], html: bank ? '<p>Cliquez : <a href="https://voleur.example/x">www.banque.fr</a></p>' : html, text: '', blockedImages: r.isList ? 3 : 0, unsubscribe: r.isList ? { url: 'https://lettre.design/x', mailto: null, oneClick: true } : null, dmarc: bank ? 'fail' : 'pass', bcc: [], lookalike: r.from.name === 'Maman' ? 'maman.martin@free.fr' : null,
+        security: r.from.name === 'Léa Robin' ? { scheme: 'pgp', encrypted: true, trust: 'known', signer: [r.from.email], fingerprint: 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678', issuer: 'Léa Robin', error: null } : r.from.name === 'Hugo Petit' ? { scheme: 'smime', encrypted: false, trust: 'changed', signer: [r.from.email], fingerprint: '99', issuer: 'Autorité', error: null } : null,
         attachments: r.hasAttachments ? [{ part: '2', name: 'maquettes-v3.pdf', mime: 'application/pdf', size: 2_400_000, inline: false }, { part: '3', name: 'capture.png', mime: 'image/png', size: 40_000, inline: false }] : [] }
     },
     mark: ({ messages, flag, on }: { messages: MsgRef[], flag: string, on: boolean }) => { for (const m of messages) { const r = rows.find(is(m)); if (r && flag === 'seen') r.seen = on; if (r && flag === 'flagged') r.flagged = on } },
@@ -61,6 +63,9 @@ export function installDemo (): void {
     snooze: ({ messages, at }: { messages: MsgRef[], at: number }) => { for (const m of messages) { const r = rows.splice(rows.findIndex(is(m)), 1)[0]; if (r) later = [...later, { id: r.messageId, kind: 'snooze', account: r.account, folder: 'Rappels', messageId: r.messageId, at, title: r.subject }] } },
     schedule: ({ draft, at }: { draft: { subject: string, account: string }, at: number }) => { later = [...later, { id: String(at), kind: 'send', account: draft.account, folder: 'Drafts', messageId: 'y', at, title: draft.subject }] },
     cached: () => rows.slice(0, 20), conversation: ({ message }: { message: MsgRef }) => [rows.find((r) => r.messageId === 'm2'), rows.find(is(message))].filter(Boolean),
+    own_keys: () => ownKeys, contact_keys: () => [{ email: 'lea@client.fr', scheme: 'pgp', fingerprint: 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678', issuer: 'Léa Robin', expires: null, verified: true }, { email: 'hugo@studio-nord.fr', scheme: 'smime', fingerprint: '99AA'.repeat(16), issuer: 'Certigna', expires: 1_830_000_000, verified: false }],
+    create_key: ({ email }: { email: string }) => { const k: OwnKey = { email, scheme: 'pgp', fingerprint: '0F1E2D3C4B5A69788796A5B4C3D2E1F000112233', issuer: 'Camille', expires: null }; ownKeys.push(k); return k },
+    possible: ({ from, to }: { from: string, to: string[] }) => { const missing = to.filter((e) => e !== 'lea@client.fr'); const sign = ownKeys.some((k) => k.email === from); return { sign, encrypt: sign && to.length > 0 && !missing.length, missing: sign ? missing : [] } },
     store_usage: () => 38_400_000, try_rule: () => rows.slice(0, 3), run_rules: () => ({ moved: 2, problems: [] }), unsubscribe: () => ({ type: 'done' }),
     preview: async () => await (await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==')).arrayBuffer(),
     senders: () => lines.map(([name, email, , a], i) => ({ from: { name, email }, count: 412 - i * 47, unread: 300 - i * 30, size: 90_000_000 - i * 9_000_000, last: Date.now() / 1000 - i * 90_000, isList: i % 2 === 0, sample: { account: a, folder: 'INBOX', uid: 240 - i }, messages: [] })),

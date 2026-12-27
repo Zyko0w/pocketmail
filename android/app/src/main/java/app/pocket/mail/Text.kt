@@ -100,11 +100,13 @@ fun reply(row: Row, m: Message, mode: String, me: Account): Pair<Draft, String> 
     fun own(p: Person) = p.email.lowercase() in mine
     val from = (row.to + row.cc).firstOrNull(::own)?.email ?: me.email
     val body = m.html ?: paragraphs(m.text)
+    // Répondre en clair à un message chiffré en révélerait le contenu cité.
+    val protect = if (m.security?.encrypted == true) "encrypt" else "none"
     fun prefixed(p: String) = if (row.subject.startsWith("$p:", true) || row.subject.startsWith("$p :", true)) row.subject else "$p: ${row.subject}"
     if (mode == "forward") {
         val head = "---------- Message transféré ----------\nDe : ${row.from.full}\nDate : ${fullDate(row.date)}\nObjet : ${row.subject}\nÀ : ${row.to.joinToString { it.full }}"
         val files = m.attachments.filter { !it.inline }.map { Forwarded(row.ref, it.part, it.name, it.mime) }
-        return Draft(me.id, from, subject = prefixed("Tr"), forwarded = files) to paragraphs(head) + body
+        return Draft(me.id, from, subject = prefixed("Tr"), forwarded = files, protect = protect) to paragraphs(head) + body
     }
     val target = m.replyTo.ifEmpty { listOf(row.from) }
     val to = if (target.all(::own)) row.to else target
@@ -112,7 +114,7 @@ fun reply(row: Row, m: Message, mode: String, me: Account): Pair<Draft, String> 
     val cc = if (mode == "all") (row.to + row.cc).filter { !own(it) && it.email.lowercase() !in taken }.distinctBy { it.email.lowercase() } else emptyList()
     val draft = Draft(
         me.id, from, to, cc, subject = prefixed("Re"), inReplyTo = row.messageId.ifBlank { null },
-        references = row.references + listOf(row.messageId).filter { it.isNotBlank() }, replied = row.ref,
+        references = row.references + listOf(row.messageId).filter { it.isNotBlank() }, replied = row.ref, protect = protect,
     )
     return draft to paragraphs("Le ${fullDate(row.date)}, ${row.from.who} a écrit :") + "<blockquote>$body</blockquote>"
 }

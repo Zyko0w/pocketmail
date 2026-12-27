@@ -2,8 +2,8 @@
   import { untrack } from 'svelte'
   import Icon from './lib/Icon.svelte'
   import MailFrame from './MailFrame.svelte'
-  import { api, errorText, type Attachment, type MessageView, type Row } from './lib/api'
-  import { escapeHtml, fullDate, full_address, initials, key, ref, replyDraft, shortDate, size, who, type ReplyMode } from './lib/format'
+  import { api, errorText, type Attachment, type MessageView, type Row, type Trust } from './lib/api'
+  import { escapeHtml, fullDate, full_address, initials, key, ref, replyDraft, shortDate, size, spell, who, type ReplyMode } from './lib/format'
   import { store, tagOf } from './lib/store.svelte'
 
   let { dark }: { dark: boolean } = $props()
@@ -52,7 +52,7 @@
     await store.saveSettings({ trustedSenders: [...(store.settings?.trustedSenders ?? []), email] })
     await showImages()
   }
-  const allowed = $derived(images || !!store.settings?.remoteImages ||
+  const allowed = $derived(view?.security?.encrypted ? images && view.security.scheme === 'pgp' : images || !!store.settings?.remoteImages ||
     !!store.settings?.trustedSenders.some((t) => t.toLowerCase() === view?.from.email.toLowerCase()))
 
   function reply (mode: ReplyMode): void {
@@ -65,7 +65,7 @@
     store.edit({
       draft: {
         account: view.account, from: view.from.email, to: view.to, cc: view.cc, bcc: view.bcc, subject: view.subject, html: view.html ?? '',
-        inReplyTo: view.references.at(-1) ?? null, references: view.references, replied: null, draft: ref(view),
+        protect: view.security?.encrypted ? 'encrypt' : 'none', inReplyTo: view.references.at(-1) ?? null, references: view.references, replied: null, draft: ref(view),
         forwarded: files.map((f) => ({ message: ref(view as MessageView), part: f.part, name: f.name, mime: f.mime }))
       },
       files: []
@@ -125,6 +125,30 @@ ${v.html ?? `<pre>${escapeHtml(v.text)}</pre>`}</body></html>`
     await store.run(async () => { if (await api.saveAttachment(ref(row), f.part, f.name)) store.toast('Fichier enregistré') })
     saving = ''
   }
+  const KEYS = /\.(asc|gpg|pgp|cer|crt)$/i
+  const isKey = (f: Attachment): boolean => f.mime === 'application/pgp-keys' || (KEYS.test(f.name) && f.size < 200_000)
+  const SEALS: Record<Trust, [text: string, bad: boolean]> = {
+    none: ['', false],
+    verified: ['Signature vérifiée. Vous avez contrôlé la clé de cet expéditeur.', false],
+    known: ['Signature valable, avec la même clé que d’habitude.', false],
+    new: ['Signature valable. C’est la première fois que cette clé est vue pour cette adresse.', false],
+    changed: ['Cet expéditeur utilise une nouvelle clé. Demandez-lui de vive voix si c’est normal : un imposteur ferait pareil.', true],
+    expired: ['Signature faite avec une clé expirée ou révoquée.', true],
+    mismatch: ['Signé par quelqu’un d’autre que l’expéditeur affiché.', true],
+    unknown: ['Signé, mais vous n’avez pas la clé pour vérifier.', false],
+    invalid: ['Signature fausse : ce message a été modifié en route, ou son expéditeur est faux.', true]
+  }
+  const seal = $derived(view?.security ?? null)
+  const accept = (): Promise<boolean> => store.run(async () => {
+    if (!row || await store.ask({ title: 'Accepter la nouvelle clé ?', text: `Empreinte : ${spell(seal?.fingerprint ?? '')}. Comparez-la avec votre correspondant, par téléphone par exemple.`, ok: 'Accepter', danger: true }) === null) return
+    await api.acceptKey(ref(row))
+    view = await api.message(ref(row), false)
+    store.toast('Nouvelle clé enregistrée')
+  })
+  const learn = (f: Attachment): Promise<boolean> => store.run(async () => {
+    if (row) store.toast(`Clé ajoutée pour ${(await api.importAttachedKey(ref(row), f.part)).join(', ')}`)
+  })
+
   const IMAGE = /^image\/(png|jpeg|jpg|gif|webp|bmp)$/i
   const DOCUMENT = /\.(pdf|png|jpe?g|gif|webp|bmp|heic|tiff?|txt|log|md|csv|docx?|xlsx?|pptx?|od[tsp]|rtf|ics|vcf|eml|mp3|m4a|wav|ogg|mp4|mov|webm|epub)$/i
   /** Image : aperçu ici. Document : ouvert par son logiciel. Le reste s'enregistre. */
@@ -236,14 +260,22 @@ ${v.html ?? `<pre>${escapeHtml(v.text)}</pre>`}</body></html>`
       {#if view?.dmarc === 'fail'}
         <div class="note bad"><Icon name="warning" /> <span>Expéditeur non authentifié : l’adresse affichée est peut-être usurpée. Ne donnez aucune information.</span></div>
       {/if}
+      {#if seal}
+        <div class={['note', (SEALS[seal.trust][1] || seal.error) && 'bad']} title={seal.fingerprint ? `${seal.signer.join(', ')} · ${seal.issuer} · ${spell(seal.fingerprint)}` : undefined}>
+          <Icon name={seal.error ? 'warning' : seal.encrypted ? 'lock' : 'seal'} />
+          <span>{#if seal.encrypted}<b>Message chiffré.</b>{' '}{/if}{seal.error ?? SEALS[seal.trust][0]}</span>
+          {#if seal.trust === 'changed'}<button type="button" class="btn sm ghost" onclick={accept}>Accepter la clé</button>{/if}
+          {#if seal.error}<button type="button" class="btn sm ghost" onclick={() => { store.settingsTab = 'keys'; store.screen = 'settings' }}>Mes clés</button>{/if}
+        </div>
+      {/if}
       {#if view?.lookalike}
         <div class="note bad"><Icon name="warning" /> <span>Attention, ce n’est peut-être pas votre contact habituel. Vous écrivez d’ordinaire à <b>{view.lookalike}</b> ; ce mail vient de <b>{view.from.email}</b>.</span></div>
       {/if}
-      {#if view && view.blockedImages > 0 && !allowed}
+      {#if view && view.blockedImages > 0 && !allowed && !(seal?.encrypted && seal.scheme === 'smime')}
         <div class="note">
           <Icon name="image" /> <span>Images distantes bloquées : elles permettent de savoir que vous avez lu ce mail.</span>
           <button type="button" class="btn sm ghost" onclick={showImages}>Afficher</button>
-          <button type="button" class="btn sm ghost" onclick={() => trust((view as MessageView).from.email)}>Toujours pour cet expéditeur</button>
+          {#if !seal?.encrypted}<button type="button" class="btn sm ghost" onclick={() => trust((view as MessageView).from.email)}>Toujours pour cet expéditeur</button>{/if}
         </div>
       {/if}
       {#if view?.unsubscribe}
@@ -259,6 +291,7 @@ ${v.html ?? `<pre>${escapeHtml(v.text)}</pre>`}</body></html>`
                 <span class="truncate">{f.name}</span><small>{size(f.size)}</small>
               </button>
               <button type="button" class="get" title="Enregistrer {f.name}" aria-label="Enregistrer {f.name}" disabled={saving === f.part} onclick={() => save(f)}><Icon name="download" size={14} /></button>
+              {#if isKey(f)}<button type="button" class="get" title="Ajouter cette clé à mes contacts" onclick={() => learn(f)}><Icon name="lock" size={14} /> Ajouter la clé</button>{/if}
             </li>
           {/each}
           {#if files.length > 1}<li><button type="button" onclick={saveAll}><Icon name="download" size={14} /> Tout enregistrer</button></li>{/if}

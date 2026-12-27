@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import Icon from './lib/Icon.svelte'
   import PeopleInput from './PeopleInput.svelte'
-  import { api, errorText, type Draft } from './lib/api'
+  import { api, errorText, type Draft, type Possible } from './lib/api'
   import { escapeHtml, full_address, size, validEmail } from './lib/format'
   import type { IconName } from './lib/icons'
   import { store, type OpenCompose } from './lib/store.svelte'
@@ -22,10 +22,31 @@
   const inputs: (ReturnType<typeof PeopleInput> | undefined)[] = $state([])
   let timer: ReturnType<typeof setTimeout> | undefined
   let saving: Promise<boolean> | null = null
+  let can = $state.raw<Possible>({ sign: false, encrypt: false, missing: [] })
   let picker = $state<'text' | 'back' | null>(null)
   let imageInput: HTMLInputElement | undefined = $state()
   let wrote = initial.draft.html
   $effect(() => { store.titles.set(cid, draft.subject) })
+  // À chaque destinataire ajouté ou retiré : peut-on lui écrire en chiffrant ?
+  $effect(() => {
+    const [from, to] = [draft.from, [...draft.to, ...draft.cc].map((p) => p.email)]
+    let gone = false
+    api.possible(from, to).then((p) => { if (!gone && p) can = p }, () => {})
+    return () => { gone = true }
+  })
+  const quoted = initial.draft.protect === 'encrypt'
+  async function toggle (to: 'sign' | 'encrypt'): Promise<void> {
+    if (!can.sign) {
+      if (await store.ask({ title: 'Créer une clé de chiffrement ?', text: `Une clé OpenPGP sera créée pour ${draft.from} et rangée dans le coffre de Windows. Vos correspondants la recevront avec vos prochains messages.`, ok: 'Créer ma clé' }) === null) return
+      if (!await store.run(() => api.createKey(draft.from))) return
+      can = await api.possible(draft.from, [...draft.to, ...draft.cc].map((p) => p.email))
+      draft.protect = to
+      return touch()
+    }
+    if (draft.protect === 'encrypt' && quoted && await store.ask({ title: 'Répondre sans chiffrer ?', text: 'Le message d’origine était chiffré. Son texte cité partirait en clair.', ok: 'Ne plus chiffrer', danger: true }) === null) return
+    draft.protect = draft.protect === to ? 'none' : to
+    touch()
+  }
   $effect(() => () => { store.titles.delete(cid) })
 
   const senders = $derived(store.accounts.filter((a) => a.enabled).flatMap((a) => [a.email, ...a.aliases].map((e) => ({ a, e }))))
@@ -78,6 +99,11 @@
     const wrong = all.find((p) => !validEmail(p.email))
     if (wrong) return void store.toast(`Adresse incorrecte : ${wrong.email}`, { bad: true })
     if (!d.subject.trim() && await store.ask({ title: 'Envoyer sans objet ?', ok: at ? 'Programmer' : 'Envoyer' }) === null) return
+    if (d.protect === 'encrypt') {
+      const p = await api.possible(d.from, [...d.to, ...d.cc].map((x) => x.email)).catch(() => can)
+      if (!p.encrypt) return void store.toast(`Impossible de chiffrer : pas de clé pour ${p.missing.join(', ')}. Demandez-lui de vous écrire d’abord, ou importez sa clé.`, { bad: true, ms: 12_000 })
+      if (d.bcc.length) return void store.toast('Un message chiffré trahirait ses copies cachées. Retirez-les.', { bad: true })
+    }
     const written = (editor?.innerText ?? '').split(/a écrit :/)[0] ?? ''
     if (/pi[èe]ces? jointes?|ci-joint|en pj\b/i.test(written) && !files.length && !d.forwarded.length &&
       await store.ask({ title: 'Pièce jointe oubliée ?', text: 'Vous parlez d’une pièce jointe, mais il n’y en a pas.', ok: 'Envoyer quand même' }) === null) return
@@ -226,6 +252,12 @@
       <PeopleInput bind:this={inputs[1]} bind:people={draft.cc} label="Cc" />
       <PeopleInput bind:this={inputs[2]} bind:people={draft.bcc} label="Cci" />
     {/if}
+    {#if draft.protect !== 'none'}
+      <div class={['shield', draft.protect === 'encrypt' && !can.encrypt && 'bad']} role="status"><Icon name={draft.protect === 'encrypt' ? 'lock' : 'seal'} size={14} />
+        {#if draft.protect === 'sign'}Signé : le destinataire pourra vérifier que ce message vient de vous.
+        {:else if can.encrypt || !can.missing.length}Chiffré et signé. L’objet et les adresses restent lisibles.
+        {:else}Pas de clé pour {can.missing.join(', ')}.{/if}</div>
+    {/if}
     <div class="line"><label for="subject">Objet</label><input id="subject" autocomplete="off" bind:value={draft.subject} /></div>
   </div>
 
@@ -248,6 +280,8 @@
     <button type="button" class="btn primary" title="Envoyer (Ctrl+Entrée)" disabled={busy} onclick={() => send()}><Icon name="paperPlane" /> Envoyer</button>
     <button type="button" class="icon-btn" title="Programmer l’envoi" aria-label="Programmer l’envoi" disabled={busy} onclick={(e) => store.pickDate(e.clientX, e.clientY - 260, 'Envoyer le', (at) => send(at))}><Icon name="clock" /></button>
     <button type="button" class="icon-btn" title="Joindre un fichier" aria-label="Joindre un fichier" onclick={pick}><Icon name="paperclip" /></button>
+    <button type="button" class={['icon-btn', draft.protect === 'encrypt' && 'on']} title={can.sign && can.missing.length ? `Chiffrer (pas de clé pour ${can.missing.join(', ')})` : 'Chiffrer'} aria-label="Chiffrer" aria-pressed={draft.protect === 'encrypt'} onclick={() => toggle('encrypt')}><Icon name={draft.protect === 'encrypt' ? 'lock' : 'lockOpen'} /></button>
+    <button type="button" class={['icon-btn', draft.protect === 'sign' && 'on']} title="Signer" aria-label="Signer" aria-pressed={draft.protect === 'sign'} onclick={() => toggle('sign')}><Icon name="seal" /></button>
     <span class="sep"></span>
     {#each TOOLS as [icon, name, run] (icon)}
       <button type="button" class="icon-btn" title={name} aria-label={name} onpointerdown={(e) => e.preventDefault()} onclick={run}><Icon name={icon} /></button>
@@ -267,6 +301,8 @@
 
 <style>
   .composer { position: fixed; right: 20px; bottom: 20px; z-index: 40; display: flex; flex-direction: column; width: min(660px, calc(100% - 40px)); height: min(600px, calc(100% - 40px)); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); outline: 0; animation: pop 200ms var(--ease) backwards; }
+  .shield { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 18px; border-bottom: 1px solid var(--line); background: var(--accent-soft); color: var(--accent-text); font-size: 12.5px; }
+  .shield.bad { background: var(--danger-soft); color: var(--danger); }
   .composer.small { display: none; }
   .colors { position: relative; display: flex; gap: 2px; }
   .swatches { position: absolute; bottom: 38px; left: 0; z-index: 6; display: flex; gap: 6px; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2); box-shadow: var(--shadow); }

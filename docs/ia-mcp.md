@@ -10,6 +10,7 @@
 | Envoyer | `mail_send` |
 
 - Les permissions sont relues à chaque appel : une coupure est immédiate.
+- Le texte d'un message chiffré n'est jamais transmis.
 - Un compte peut être rendu invisible à l'IA.
 - Aucun outil n'efface définitivement ; au pire, un mail est dans la corbeille.
 - **Le risque** : un mail peut contenir des instructions destinées à l'IA. Le contenu lui est présenté comme non fiable, mais aucune protection n'est parfaite. D'où « Brouillons seulement » plutôt que « Envoyer ».

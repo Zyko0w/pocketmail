@@ -72,11 +72,9 @@ fun SettingsScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding()
             Help("Pour les relire tout de suite, même sans réseau. Chiffrés, ${v.keepMb} Mo au plus, et effacés d’eux-mêmes passé ce délai. Utilisé : ${size(used)}.", Modifier.padding(16.dp, 0.dp, 16.dp, 10.dp))
             if (v.keepDays > 0) Box(Modifier.padding(16.dp, 0.dp, 16.dp, 14.dp)) { Btn("Effacer maintenant", kind = Kind.Ghost) { s.run { s.api.raw("clear_store"); used = 0; s.say(Notice("Mails effacés de ce téléphone")) } } }
         }
-        if (s.config.later.isNotEmpty()) Panel("En attente") {
-            for (l in s.config.later.sortedBy { it.at }) Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(l.title.ifBlank { "(sans objet)" }, fontWeight = FontWeight.Medium, maxLines = 1); Help("${if (l.kind == "send") "Départ" else "Retour"} ${soonDate(l.at)}") }
-                Btn(if (l.kind == "send") "Annuler l’envoi" else "Remettre", kind = Kind.Ghost) { s.cancelLater(l) }
-            }
+        Panel("Chiffrement") {
+            Help("Messages lisibles seulement par vous et leur destinataire (OpenPGP et S/MIME).", Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp))
+            Box(Modifier.padding(16.dp, 12.dp)) { Btn("Gérer les clés", Modifier.fillMaxWidth(), Kind.Ghost, Icons.lock) { s.open(Screen.Keys) } }
         }
         if (s.config.rules.isNotEmpty()) Panel("Règles de tri") {
             for (r in s.config.rules) Toggle(r.name, r.enabled) { on -> s.rules(s.config.rules.map { if (it.id == r.id) it.copy(enabled = on) else it }) }

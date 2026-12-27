@@ -1,5 +1,8 @@
 package app.pocket.mail
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -62,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
@@ -76,6 +80,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import java.time.LocalDateTime
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 
 fun tint(hex: String?): Color = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(Color(0xFF2F6AF5))
@@ -123,14 +129,16 @@ private fun Folders(s: State, close: () -> Unit, options: (View, String) -> Unit
     val tall = LocalWindowInfo.current.containerDpSize.height * .72f
     Column(Modifier.heightIn(max = tall).verticalScroll(rememberScrollState()).padding(12.dp, 0.dp, 12.dp, 16.dp)) {
         val tiles = ROLES.filterKeys { it != "all" }.map { (role, look) -> Triple(role, look.first, look.second) }
-        for (line in (tiles + Triple("", "Réglages", Icons.gear)).chunked(4)) Row(Modifier.fillMaxWidth()) {
+        val more = listOf(Triple("cleanup", "Ménage", Icons.broom), Triple("later", "En attente", Icons.clock), Triple("settings", "Réglages", Icons.gear))
+        for (line in (tiles + more).chunked(4)) Row(Modifier.fillMaxWidth()) {
             for ((role, name, icon) in line) {
                 val v = View.Role(role)
-                Tile(icon, name, s.view == v, if (role == "inbox") s.unread(role) else 0, onLong = { if (role.isNotEmpty()) { close(); options(v, name) } }) {
+                Tile(icon, name, s.view == v, when (role) { "inbox" -> s.unread(role); "later" -> s.config.later.size; else -> 0 }, onLong = { if (role in ROLES) { close(); options(v, name) } }) {
                     close()
-                    if (role.isEmpty()) s.open(Screen.Settings) else s.go(v)
+                    when (role) { "cleanup" -> s.open(Screen.Cleanup); "later" -> s.open(Screen.Later); "settings" -> s.open(Screen.Settings); else -> s.go(v) }
                 }
             }
+            repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
         }
         for (a in s.config.accounts) {
             Row(Modifier.padding(12.dp, 10.dp, 0.dp, 0.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
@@ -281,7 +289,19 @@ private fun Selection(s: State, move: () -> Unit) {
 
 @Composable
 fun LaterMenu(open: Boolean, close: () -> Unit, pick: (Long) -> Unit) = DropdownMenu(open, close, containerColor = c.raised) {
+    val context = LocalContext.current
     for ((name, at) in moments()) DropdownMenuItem({ Column { Text(name); Help(soonDate(at)) } }, { close(); pick(at) }, leadingIcon = { Ic(Icons.clock) })
+    DropdownMenuItem({ Text("Choisir une date…") }, { close(); chooseDate(context, pick) }, leadingIcon = { Ic(Icons.pencil) })
+}
+
+/** Jour puis heure, avec les sélecteurs d'Android. */
+private fun chooseDate(context: Context, pick: (Long) -> Unit) {
+    val now = LocalDateTime.now().plusHours(1)
+    val day = DatePickerDialog(context, { _, y, m, d ->
+        TimePickerDialog(context, { _, h, min -> pick(LocalDateTime.of(y, m + 1, d, h, min).atZone(ZoneId.systemDefault()).toEpochSecond()) }, now.hour, 0, true).show()
+    }, now.year, now.monthValue - 1, now.dayOfMonth)
+    day.datePicker.minDate = System.currentTimeMillis() - 1000
+    day.show()
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

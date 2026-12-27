@@ -180,7 +180,11 @@ impl Bridge {
     async fn dispatch(&self, cmd: &str, v: Value, blob: Vec<u8>) -> Result<Reply> {
         let s = &self.service;
         match cmd {
-            "bootstrap" => reply(s.config.get()),
+            "bootstrap" => {
+                let mut config = s.config.get();
+                config.keys.clear();
+                reply(config)
+            }
             "discover" => reply(s.discover(&arg::<String>(&v, "email")?).await?),
             "add_password_account" => reply(
                 s.add_password_account(arg(&v, "account")?, arg(&v, "password")?)
@@ -264,6 +268,42 @@ impl Bridge {
             }
             "cached" => reply(s.cached(&arg::<Vec<Source>>(&v, "sources")?)),
             "undo_move" => reply(s.undo_move(&arg::<Vec<Moved>>(&v, "moved")?).await?),
+            "senders" => reply(s.senders(&arg::<Vec<Source>>(&v, "sources")?).await?),
+            "own_keys" => reply(s.own_keys()?),
+            "contact_keys" => reply(s.config.get().keys),
+            "create_key" => reply(s.create_key(&arg::<String>(&v, "email")?)?),
+            "import_own_key" => reply(s.import_own_key(
+                &arg::<String>(&v, "email")?,
+                &blob,
+                &arg::<String>(&v, "password")?,
+            )?),
+            "export_own_key" => Ok(Reply::Bytes(s.export_own_key(
+                &arg::<String>(&v, "email")?,
+                arg(&v, "scheme")?,
+                arg::<Option<String>>(&v, "password")?.as_deref(),
+            )?)),
+            "remove_own_key" => {
+                reply(s.remove_own_key(&arg::<String>(&v, "email")?, arg(&v, "scheme")?)?)
+            }
+            "import_contact_key" => reply(s.import_contact_key(&blob)?),
+            "import_attached_key" => {
+                let data = s
+                    .attachment(&arg(&v, "message")?, &arg::<String>(&v, "part")?)
+                    .await?;
+                reply(s.import_contact_key(&data)?)
+            }
+            "accept_key" => reply(s.accept_key(&arg(&v, "message")?).await?),
+            "verify_contact_key" => reply(s.verify_contact_key(
+                &arg::<String>(&v, "email")?,
+                arg(&v, "scheme")?,
+                arg(&v, "on")?,
+            )?),
+            "remove_contact_key" => {
+                reply(s.remove_contact_key(&arg::<String>(&v, "email")?, arg(&v, "scheme")?)?)
+            }
+            "possible" => {
+                reply(s.possible(&arg::<String>(&v, "from")?, &arg::<Vec<String>>(&v, "to")?)?)
+            }
             "conversation" => reply(s.conversation(&arg(&v, "message")?).await?),
             "snooze" => reply(
                 s.snooze(&arg::<Vec<MsgRef>>(&v, "messages")?, arg(&v, "at")?)

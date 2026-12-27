@@ -44,8 +44,11 @@ struct Bootstrap {
 
 #[tauri::command]
 fn bootstrap(app: AppHandle, mail: Mail<'_>) -> Bootstrap {
+    let mut config = mail.config.get();
+    // Les clés, volumineuses, ne servent que dans leur page de réglages.
+    config.keys.clear();
     Bootstrap {
-        config: mail.config.get(),
+        config,
         version: env!("CARGO_PKG_VERSION"),
         executable: std::env::current_exe()
             .unwrap_or_default()
@@ -377,6 +380,113 @@ fn suggest(mail: Mail<'_>, text: String) -> Vec<Person> {
     mail.suggest(&text)
 }
 
+// ---- Chiffrement -----------------------------------------------------------------------
+
+#[tauri::command]
+fn own_keys(mail: Mail<'_>) -> Result<Vec<OwnKey>> {
+    mail.own_keys()
+}
+
+#[tauri::command]
+fn contact_keys(mail: Mail<'_>) -> Vec<ContactKey> {
+    mail.config.get().keys
+}
+
+#[tauri::command]
+async fn create_key(mail: Mail<'_>, email: String) -> Result<OwnKey> {
+    mail.create_key(&email)
+}
+
+async fn pick_key(app: &AppHandle, types: &[&str]) -> Result<Option<Vec<u8>>> {
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("Clés et certificats", types)
+        .blocking_pick_file();
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok(None);
+    };
+    if tokio::fs::metadata(&path).await?.len() > 1 << 20 {
+        return Err(Error::Invalid(
+            "Ce fichier est trop gros pour une clé.".into(),
+        ));
+    }
+    Ok(Some(tokio::fs::read(path).await?))
+}
+
+#[tauri::command]
+async fn import_own_key(
+    app: AppHandle,
+    mail: Mail<'_>,
+    email: String,
+    password: String,
+) -> Result<Option<OwnKey>> {
+    match pick_key(&app, &["p12", "pfx", "asc", "gpg", "key", "txt"]).await? {
+        Some(data) => mail.import_own_key(&email, &data, &password).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Sans mot de passe : clé publique. Avec : sauvegarde de la clé privée.
+#[tauri::command]
+async fn export_own_key(
+    app: AppHandle,
+    mail: Mail<'_>,
+    email: String,
+    scheme: Scheme,
+    password: Option<String>,
+) -> Result<bool> {
+    let data = mail.export_own_key(&email, scheme, password.as_deref())?;
+    let end = match (scheme, &password) {
+        (Scheme::Pgp, None) => "publique.asc",
+        (Scheme::Pgp, Some(_)) => "PRIVEE.asc",
+        (Scheme::Smime, _) => "certificat.cer",
+    };
+    let Some(path) = ask_save(&app, &format!("{email}-{end}")) else {
+        return Ok(false);
+    };
+    tokio::fs::write(path, data).await?;
+    Ok(true)
+}
+
+#[tauri::command]
+fn remove_own_key(mail: Mail<'_>, email: String, scheme: Scheme) -> Result<()> {
+    mail.remove_own_key(&email, scheme)
+}
+
+#[tauri::command]
+async fn import_contact_key(app: AppHandle, mail: Mail<'_>) -> Result<Vec<String>> {
+    match pick_key(&app, &["asc", "gpg", "pgp", "cer", "crt", "pem", "txt"]).await? {
+        Some(data) => mail.import_contact_key(&data),
+        None => Ok(vec![]),
+    }
+}
+
+#[tauri::command]
+async fn import_attached_key(mail: Mail<'_>, message: MsgRef, part: String) -> Result<Vec<String>> {
+    mail.import_contact_key(&mail.attachment(&message, &part).await?)
+}
+
+#[tauri::command]
+async fn accept_key(mail: Mail<'_>, message: MsgRef) -> Result<()> {
+    mail.accept_key(&message).await
+}
+
+#[tauri::command]
+fn verify_contact_key(mail: Mail<'_>, email: String, scheme: Scheme, on: bool) -> Result<()> {
+    mail.verify_contact_key(&email, scheme, on)
+}
+
+#[tauri::command]
+fn remove_contact_key(mail: Mail<'_>, email: String, scheme: Scheme) -> Result<()> {
+    mail.remove_contact_key(&email, scheme)
+}
+
+#[tauri::command]
+async fn possible(mail: Mail<'_>, from: String, to: Vec<String>) -> Result<Possible> {
+    mail.possible(&from, &to)
+}
+
 // ---- Fichiers --------------------------------------------------------------------------
 
 fn ask_save(app: &AppHandle, name: &str) -> Option<PathBuf> {
@@ -651,5 +761,17 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         preview,
         open_attachment,
         save_all,
+        own_keys,
+        contact_keys,
+        create_key,
+        import_own_key,
+        export_own_key,
+        remove_own_key,
+        import_contact_key,
+        import_attached_key,
+        accept_key,
+        verify_contact_key,
+        remove_contact_key,
+        possible,
     ]
 }

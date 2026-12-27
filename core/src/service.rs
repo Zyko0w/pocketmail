@@ -17,6 +17,7 @@ use crate::{
     cache::{Folders, Weighted},
     compose::{self, Draft, File},
     config::{Config, ConfigStore},
+    crypto,
     imap::{self, Acquired, Conn, Credential, Lease, Pool},
     mime::{self, Loaded},
     model::*,
@@ -78,7 +79,7 @@ fn unreachable(e: &Error) -> bool {
 
 pub struct MailService {
     pub config: ConfigStore,
-    secrets: Arc<dyn SecretStore>,
+    pub(crate) secrets: Arc<dyn SecretStore>,
     http: reqwest::Client,
     live: Mutex<HashMap<String, Arc<Live>>>,
     folders: Mutex<Folders>,
@@ -278,6 +279,11 @@ impl MailService {
             }
         }
         Ok(())
+    }
+
+    /// Oublie les messages ouverts : une clé ajoutée ou retirée change ce qu'ils montrent.
+    pub(crate) fn forget_bodies(&self) {
+        lock(&self.bodies).retain(|_| false);
     }
 
     // ---- Correspondants ----------------------------------------------------------------
@@ -1151,7 +1157,7 @@ impl MailService {
                 .get(&m.account, "body", &id)
                 .and_then(|d| Loaded::unpack(&d))
         {
-            let l = Arc::new(l);
+            let l = Arc::new(self.unlock(l).await);
             lock(&self.bodies).insert(m.clone(), l.clone(), l.weight());
             return Ok(l);
         }
@@ -1201,8 +1207,9 @@ impl MailService {
         {
             r.has_attachments = loaded.row.has_attachments;
         }
+        // La réserve garde le message tel que reçu : chiffré, il le reste sur le disque.
         self.keep_body(m, &loaded);
-        let loaded = Arc::new(loaded);
+        let loaded = Arc::new(self.unlock(loaded).await);
         lock(&self.bodies).insert(m.clone(), loaded.clone(), loaded.weight());
         Ok(loaded)
     }
@@ -1216,6 +1223,10 @@ impl MailService {
         else {
             return Ok(None);
         };
+        // Une signature porte sur le message entier : il le faut au complet.
+        if leaves.iter().any(|l| crypto::is_marker(&l.mime)) {
+            return Ok(None);
+        }
         let mut q = String::from("(UID BODY.PEEK[HEADER]");
         for l in leaves.iter().filter(|l| l.needed()) {
             let p = l.section();
@@ -1234,7 +1245,13 @@ impl MailService {
             .trusted_senders
             .iter()
             .any(|t| t.eq_ignore_ascii_case(&loaded.row.from.email));
-        let mut view = loaded.view(show_images || s.remote_images || trusted);
+        // Message chiffré : une image distante pourrait en emporter des morceaux. Il faut un
+        // accord à chaque fois, et S/MIME, qui n'a pas de contrôle d'intégrité, n'en a jamais.
+        let images = match &loaded.security {
+            Some(x) if x.encrypted => show_images && x.scheme == Scheme::Pgp,
+            _ => show_images || s.remote_images || trusted,
+        };
+        let mut view = loaded.view(images);
         // Les drapeaux ont pu changer depuis la mise en cache du corps.
         let source = Source {
             account: m.account.clone(),
@@ -1717,6 +1734,7 @@ impl MailService {
     pub async fn send(&self, d: &Draft, files: Vec<File>) -> Result<Option<String>> {
         let account = self.config.account(&d.account)?;
         let built = compose::build(&account, d, self.files(d, files).await?, true)?;
+        let built = self.secure(&account, d, built, false)?;
         compose::send(&account, &self.credential(&account).await?, &built).await?;
         self.learn(&account.id, d.to.iter().chain(&d.cc).chain(&d.bcc));
         Ok(self
@@ -1801,10 +1819,21 @@ impl MailService {
         })
     }
 
-    /// Enregistre le brouillon sur le serveur et remplace la version précédente.
+    /// Enregistre le brouillon sur le serveur et remplace la version précédente. Destiné à être
+    /// chiffré, il l'est déjà, pour nous seuls.
     pub async fn save_draft(&self, d: &Draft, files: Vec<File>) -> Result<MsgRef> {
+        self.store_draft(d, files, true).await
+    }
+
+    /// Message prêt à partir tel quel, pour un envoi programmé.
+    pub(crate) async fn save_final(&self, d: &Draft, files: Vec<File>) -> Result<MsgRef> {
+        self.store_draft(d, files, false).await
+    }
+
+    async fn store_draft(&self, d: &Draft, files: Vec<File>, only_me: bool) -> Result<MsgRef> {
         let account = self.config.account(&d.account)?;
         let built = compose::build(&account, d, self.files(d, files).await?, false)?;
+        let built = self.secure(&account, d, built, only_me)?;
         let saved = self
             .append(&account.id, Role::Drafts, "(\\Draft \\Seen)", &built.raw)
             .await?;
@@ -1893,6 +1922,11 @@ impl MailService {
         }
         let m = at(row);
         let view = self.message(&m, true).await?;
+        if view.security.as_ref().is_some_and(|x| x.encrypted) {
+            return Err(Error::Denied(
+                "un message chiffré ne se transfère pas automatiquement.".into(),
+            ));
+        }
         let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
         let body = view
             .html
@@ -2038,6 +2072,12 @@ impl MailService {
         if let Some(s) = self.secrets.get(GOOGLE_SECRET)? {
             secrets.insert(GOOGLE_SECRET.into(), s);
         }
+        // Sans ses clés, le nouvel appareil ne pourrait pas lire les messages chiffrés.
+        for name in self.own_key_names() {
+            if let Some(s) = self.secrets.get(&name)? {
+                secrets.insert(name, s);
+            }
+        }
         backup::seal(&backup::Bundle { config, secrets }, password)
     }
 
@@ -2050,6 +2090,7 @@ impl MailService {
             mut settings,
             rules,
             later: _,
+            keys,
         } = bundle.config;
         // L'accès d'une IA se redonne explicitement sur chaque PC.
         settings.mcp = McpSettings::default();
@@ -2074,12 +2115,27 @@ impl MailService {
                 self.secrets.set(key, value)?;
             }
         }
+        for (key, value) in &bundle.secrets {
+            // Une clé déjà présente ici n'est jamais remplacée.
+            if crate::keys::is_own_key(key) && self.secrets.get(key)?.is_none() {
+                self.secrets.set(key, value)?;
+            }
+        }
         let count = fresh.len();
         self.config.update(|c| {
             if c.accounts.is_empty() {
                 c.settings = settings;
             }
             c.accounts.extend(fresh);
+            for k in keys {
+                if !c
+                    .keys
+                    .iter()
+                    .any(|x| x.email == k.email && x.scheme == k.scheme)
+                {
+                    c.keys.push(k);
+                }
+            }
             for r in rules {
                 if !c.rules.iter().any(|x| x.id == r.id) {
                     c.rules.push(r);

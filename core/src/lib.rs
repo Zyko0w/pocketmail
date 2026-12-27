@@ -9,8 +9,10 @@ pub mod backup;
 pub mod cache;
 pub mod compose;
 pub mod config;
+pub mod crypto;
 pub mod error;
 pub mod imap;
+pub mod keys;
 pub mod later;
 #[cfg(feature = "mcp")]
 pub mod mcp;

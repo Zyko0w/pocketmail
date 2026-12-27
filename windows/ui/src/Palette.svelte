@@ -33,6 +33,7 @@
       ...folders.map(({ a, f }) => ({ name: folderName(f), hint: a.label || a.email, icon: 'folder' as const, run: () => store.go({ kind: 'folder', account: a.id, path: f.path }) })),
       { name: 'Ménage', hint: 'Expéditeurs envahissants', icon: 'broom', run: () => { store.screen = 'cleanup' } },
       { name: 'En attente', hint: 'Rappels et envois programmés', icon: 'clock', run: () => { store.screen = 'later' } },
+      { name: 'Chiffrement', hint: 'Réglages', icon: 'lock', run: settings('keys') },
       { name: 'Étiquettes et modèles', hint: 'Réglages', icon: 'tag', run: settings('tags') },
       { name: 'Ajouter un compte', hint: '', icon: 'plus', run: () => { store.adding = true } },
       { name: 'Règles de tri', hint: 'Réglages', icon: 'funnel', run: settings('rules') },

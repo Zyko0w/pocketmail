@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Error, Result,
     imap::Credential,
-    model::{Account, MsgRef, Person, Security},
+    model::{Account, MsgRef, Person, Protect, Security},
     provider, sanitize, tls,
 };
 
@@ -42,6 +42,8 @@ pub struct Draft {
     pub replied: Option<MsgRef>,
     /// Brouillon enregistré à remplacer.
     pub draft: Option<MsgRef>,
+    /// Signer, ou signer et chiffrer.
+    pub protect: Protect,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

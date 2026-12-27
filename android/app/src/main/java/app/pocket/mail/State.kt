@@ -26,6 +26,9 @@ sealed interface Screen {
     data class Write(val draft: Draft, val body: String = "", val quote: String = "", val files: kotlin.collections.List<Picked> = emptyList()) : Screen
     data class AddAccount(val existing: Account? = null) : Screen
     data object Settings : Screen
+    data object Cleanup : Screen
+    data object Later : Screen
+    data object Keys : Screen
 }
 
 data class Picked(val id: String, val name: String, val size: Long)
@@ -259,7 +262,7 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         if (rows.size < 15) more()
     }
 
-    private fun undo(moved: kotlin.collections.List<Moved>) = run(onError = ::refresh) {
+    fun undo(moved: kotlin.collections.List<Moved>) = run(onError = ::refresh) {
         val n: Int = api.ask("undo_move") { arg("moved", moved) }
         say(Notice(if (n > 1) "$n messages remis à leur place" else if (n == 1) "Message remis à sa place" else "Rien à remettre", bad = n == 0))
         refresh()
@@ -375,6 +378,15 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
     fun write(to: kotlin.collections.List<Person> = emptyList(), subject: String = "") {
         val a = (view as? View.Path)?.let { account(it.account) } ?: config.accounts.firstOrNull() ?: return open(Screen.AddAccount())
         open(Screen.Write(Draft(a.id, a.email, to, subject = subject), signature(a)))
+    }
+
+    /** Dépose le message sur le serveur ; il partira à la date choisie. */
+    fun schedule(w: Screen.Write, at: Long, onError: () -> Unit) = run(onError) {
+        api.raw("schedule") { arg("draft", w.draft.copy(html = paragraphs(w.body) + w.quote)); arg("files", w.files.map { it.id }); arg("at", at) }
+        back()
+        if (w.files.isNotEmpty()) api.raw("release_files") { arg("ids", w.files.map { it.id }) }
+        config = config.copy(later = api.ask<Config>("bootstrap").later)
+        say(Notice("Départ prévu ${soonDate(at)}", action = "Voir") { open(Screen.Later) }, 6000)
     }
 
     fun signature(a: Account) = if (a.signature.isBlank()) "" else "\n\n${a.signature}"

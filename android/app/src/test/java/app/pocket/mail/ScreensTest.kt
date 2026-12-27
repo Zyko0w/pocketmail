@@ -99,6 +99,78 @@ class ScreensTest {
         check("Archiver", "Supprimer", "Marquer lus", "Déplacer", "Plus d’actions")
     }
 
+    @Test fun envoiProgramme() {
+        val f = start()
+        s.write(listOf(Person(email = "zoe@x.fr")), "Rendez-vous")
+        ui.waitForIdle()
+        icon("Programmer l’envoi").performClick()
+        text("Demain matin").performClick()
+        until { f.last("schedule") != null && s.stack.size == 1 }
+        assertTrue(f.last("schedule")!!.let { it.contains("zoe@x.fr") && it.contains("\"at\":") })
+        assertNull(f.last("send"))
+    }
+
+    @Test fun menageParExpediteur() {
+        val f = start()
+        s.open(Screen.Cleanup)
+        until { ui.onAllNodesWithText("Lettre Design").fetchSemanticsNodes().isNotEmpty() }
+        shot("menage")
+        text("Se désabonner").performClick()
+        until { f.last("unsubscribe") != null }
+        ui.onAllNodesWithText("Supprimer")[0].performClick()
+        text("Supprimer 312 messages ?").assertExists()
+        ui.onAllNodesWithText("Supprimer").let { it[it.fetchSemanticsNodes().size - 1].performClick() }
+        until { f.last("move_to_role") != null }
+        assertTrue(f.last("move_to_role")!!.contains("\"trash\""))
+        until { s.notice?.action == "Annuler" }
+    }
+
+    @Test fun conversationEtSignature() {
+        start()
+        text("Inès Caron").performClick()
+        until { ui.onAllNodesWithText("CONVERSATION · 2 MESSAGES").fetchSemanticsNodes().isNotEmpty() }
+        ui.onAllNodesWithText("Signature valable", substring = true).assertCountIs(1)
+        text("Maquettes : notre réponse").performScrollTo()
+        shot("conversation")
+        text("Maquettes : notre réponse").performClick()
+        ui.waitForIdle()
+        assertEquals("Maquettes : notre réponse", (s.stack.last() as Screen.Read).row.subject)
+    }
+
+    /** Sans clé du destinataire, rien ne part ; avec, le message part chiffré. */
+    @Test fun messageChiffre() {
+        val f = start()
+        s.write(listOf(Person(email = "inconnu@x.fr")), "Secret")
+        ui.waitForIdle()
+        icon("Protéger").performClick()
+        text("Chiffrer et signer").performClick()
+        ui.onAllNodesWithText("Pas de clé pour inconnu@x.fr.").assertCountIs(1)
+        shot("chiffrer")
+        icon("Envoyer").performClick()
+        until { s.notice?.bad == true }
+        assertEquals(Screen.Write::class, s.stack.last()::class)
+        assertNull(f.last("send"))
+        s.back()
+        s.write(listOf(Person(email = "lea@client.fr")), "Secret")
+        ui.waitForIdle()
+        icon("Protéger").performClick()
+        text("Chiffrer et signer").performClick()
+        icon("Envoyer").performClick()
+        until { s.stack.size == 1 }
+        ui.runOnIdle { s.flush() }
+        until { f.last("send") != null }
+        assertTrue(f.last("send")!!.contains("\"protect\":\"encrypt\""))
+    }
+
+    @Test fun clesDeChiffrement() {
+        val f = start()
+        s.open(Screen.Keys)
+        until { ui.onAllNodesWithText("lea@client.fr").fetchSemanticsNodes().isNotEmpty() }
+        shot("cles")
+        ui.onAllNodesWithText("Créer une clé")[0].performScrollTo().performClick()
+        until { f.last("create_key") != null }
+    }
+
     @Test fun filtreNonLus() {
         val f = start()
         icon("Non lus").performClick()
@@ -241,13 +313,13 @@ class ScreensTest {
     @Test fun envoiPuisAnnulation() {
         val f = start()
         icon("Nouveau message").performClick()
-        text("Envoyer").performClick()
+        icon("Envoyer").performClick()
         until { s.notice?.bad == true }
         icon("À").performTextInput("zoe@x.fr,")
         icon("Objet").performTextInput("Coucou")
         icon("Message").performTextInput("Voir la pièce jointe")
         shot("redaction")
-        text("Envoyer").performClick()
+        icon("Envoyer").performClick()
         text("Pièce jointe oubliée ?").assertExists()
         text("Envoyer quand même").performClick()
         until { s.notice?.action == "Annuler" }
@@ -256,7 +328,7 @@ class ScreensTest {
         assertNull(f.last("send"))
         text("Coucou").assertExists()
         // Deuxième envoi : quitter l'application le déclenche tout de suite.
-        text("Envoyer").performClick()
+        icon("Envoyer").performClick()
         text("Envoyer quand même").performClick()
         ui.runOnIdle { s.flush() }
         until { f.last("send") != null }
@@ -267,7 +339,7 @@ class ScreensTest {
         val f = start()
         s.write(listOf(Person(email = "zoe@x.fr")), "Test")
         f.fail = Failure("network", "Serveur injoignable.")
-        text("Envoyer").performClick()
+        icon("Envoyer").performClick()
         ui.runOnIdle { s.flush() }
         until { s.notice?.action == "Rouvrir" }
         text("Rouvrir").performClick()

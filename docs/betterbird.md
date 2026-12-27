@@ -19,9 +19,10 @@ Leur poids vient surtout du moteur Firefox complet et de la copie locale des mai
 | Annuler un archivage, un déplacement ou une suppression | ✅ |
 | Ménage par expéditeur, désabonnement direct | ✅ |
 | Liens sans pistage, alerte sur l'imitation d'un contact | ✅ |
+| Chiffrement et signature OpenPGP et S/MIME, échange de clés automatique | ✅ sans recherche dans les messages chiffrés |
 | Tri par IA (MCP), export chiffré des comptes | ✅ |
 | Agenda, carnet d'adresses synchronisé, flux RSS, groupes de discussion | ❌ |
-| Chiffrement OpenPGP et S/MIME, POP3, protocole Exchange | ❌ |
+| POP3, protocole Exchange | ❌ |
 | Extensions, onglets, tri par colonne | ❌ |
 | Mises à jour automatiques | ❌ |
 | Indésirables | filtre du serveur, pas de filtre local entraînable |

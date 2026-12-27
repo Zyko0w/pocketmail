@@ -9,6 +9,7 @@ Client mail pour Windows et Android, léger et rapide, avec un cœur commun en R
 - **Ménage** : qui remplit votre boîte, désabonnement en un clic, suppression groupée.
 - **IA** : serveur MCP intégré pour que Claude (ou une autre IA) trie vos mails, avec des permissions que vous choisissez. Désactivé par défaut.
 - **Changer d’appareil** : un fichier chiffré à importer, que l’application peut vous envoyer par mail.
+- **Chiffrement** : [OpenPGP et S/MIME](docs/chiffrement.md), avec échange de clés automatique.
 - **Vie privée** : images distantes bloquées, mails affichés sans aucun script, alerte sur les liens trompeurs, les expéditeurs usurpés et ceux qui imitent un contact, liens débarrassés du pistage. Aucune télémétrie.
 
 ## Installer
@@ -60,4 +61,4 @@ sudo core/tests/dovecot.sh start /var/tmp/dovecot
 POCKETMAIL_LIVE=1 cargo test -p pocketmail-core --test live
 ```
 
-Voir aussi : [Android](docs/android.md) · [IA et MCP](docs/ia-mcp.md) · [Sécurité](docs/securite.md) · [Comparaison avec Betterbird](docs/betterbird.md)
+Voir aussi : [Android](docs/android.md) · [Chiffrement](docs/chiffrement.md) · [IA et MCP](docs/ia-mcp.md) · [Sécurité](docs/securite.md) · [Comparaison avec Betterbird](docs/betterbird.md)

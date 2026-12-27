@@ -86,7 +86,7 @@ impl MailService {
         future(at)?;
         // Les erreurs d'adresse doivent apparaître maintenant, pas à l'échéance.
         compose::build(&self.config.account(&d.account)?, d, vec![], true)?;
-        let saved = self.save_draft(d, files).await?;
+        let saved = self.save_final(d, files).await?;
         let message_id = self.row(&saved).await?.message_id;
         let item = Later {
             id: new_id()?,

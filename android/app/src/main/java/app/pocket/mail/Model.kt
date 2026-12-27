@@ -31,6 +31,18 @@ import kotlinx.serialization.Serializable
     val cleanLinks: Boolean = true, val sidebarWidth: Int = 240, val listWidth: Int = 400,
 )
 
+/** Clé de chiffrement, à soi ou à un correspondant. */
+@Serializable data class Key(val email: String, val scheme: String, val fingerprint: String, val issuer: String = "", val expires: Long? = null, val verified: Boolean = false)
+@Serializable data class Possible(val sign: Boolean = false, val encrypt: Boolean = false, val missing: List<String> = emptyList())
+@Serializable data class Seal(
+    val scheme: String, val encrypted: Boolean = false, val trust: String = "none", val signer: List<String> = emptyList(), val fingerprint: String = "",
+    val issuer: String = "", val error: String? = null,
+)
+@Serializable data class Sender(
+    val from: Person, val count: Int, val unread: Int = 0, val size: Long = 0, val last: Long = 0, val isList: Boolean = false, val sample: MsgRef,
+    val messages: List<MsgRef> = emptyList(),
+)
+
 /** Rappel ou envoi programmé. */
 @Serializable data class Later(val id: String, val kind: String, val account: String, val at: Long, val title: String = "")
 @Serializable data class Due(val item: Later, val row: Row? = null, val error: String? = null)
@@ -77,7 +89,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class Message(
     val references: List<String> = emptyList(), val messageId: String = "", val replyTo: List<Person> = emptyList(), val html: String? = null,
     val text: String = "", val attachments: List<Attachment> = emptyList(), val blockedImages: Int = 0, val unsubscribe: Unsubscribe? = null,
-    val dmarc: String? = null, val bcc: List<Person> = emptyList(), val lookalike: String? = null, val seen: Boolean = false,
+    val dmarc: String? = null, val bcc: List<Person> = emptyList(), val lookalike: String? = null, val security: Seal? = null, val seen: Boolean = false,
 )
 
 @Serializable data class Query(
@@ -97,6 +109,8 @@ import kotlinx.serialization.Serializable
     val account: String, val from: String, val to: List<Person> = emptyList(), val cc: List<Person> = emptyList(), val bcc: List<Person> = emptyList(),
     val subject: String = "", val html: String = "", val inReplyTo: String? = null, val references: List<String> = emptyList(),
     val forwarded: List<Forwarded> = emptyList(), val replied: MsgRef? = null, val draft: MsgRef? = null,
+    /** `none`, `sign` ou `encrypt` (qui signe aussi). */
+    val protect: String = "none",
 )
 @Serializable data class Event(
     val type: String, val account: String, val rows: List<Row> = emptyList(), val online: Boolean = true, val code: String? = null, val message: String? = null,

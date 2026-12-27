@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,7 +88,7 @@ fun State.resume(r: Row) {
     run {
         val m: Message = api.ask("message") { arg("message", r.ref); arg("images", false) }
         val files = m.attachments.filter { !it.inline }.map { Forwarded(r.ref, it.part, it.name, it.mime) }
-        open(Screen.Write(Draft(r.account, r.from.email, r.to, r.cc, m.bcc, subject = r.subject, inReplyTo = m.references.lastOrNull(), references = m.references, forwarded = files, draft = r.ref), m.text))
+        open(Screen.Write(Draft(r.account, r.from.email, r.to, r.cc, m.bcc, subject = r.subject, inReplyTo = m.references.lastOrNull(), references = m.references, forwarded = files, draft = r.ref, protect = if (m.security?.encrypted == true) "encrypt" else "none"), m.text))
     }
 }
 
@@ -127,16 +128,41 @@ fun WriteScreen(s: State, start: Screen.Write) {
             s.back()
         }
     }
-    fun send() {
+    /** Contrôles communs, puis envoi immédiat ou à la date `at`. */
+    fun send(at: Long? = null) {
         val w = current()
         val all = w.draft.to + w.draft.cc + w.draft.bcc
         val wrong = all.find { !validEmail(it.email) }
         if (all.isEmpty()) return s.say(Notice("Ajoutez au moins un destinataire.", bad = true))
         if (wrong != null) return s.say(Notice("Adresse incorrecte : ${wrong.email}", bad = true))
-        val forgot = files.isEmpty() && w.draft.forwarded.isEmpty() && Regex("pi[èe]ces? jointes?|ci-joint", RegexOption.IGNORE_CASE).containsMatchIn(w.body)
-        if (forgot) s.ask = Ask("Pièce jointe oubliée ?", "Vous parlez d’une pièce jointe, mais il n’y en a pas.", "Envoyer quand même") { s.send(w) }
-        else if (w.draft.subject.isBlank()) s.ask = Ask("Envoyer sans objet ?", "Le message n’a pas d’objet.", "Envoyer") { s.send(w) }
-        else s.send(w)
+        if (w.draft.protect == "encrypt" && w.draft.bcc.isNotEmpty()) return s.say(Notice("Un message chiffré trahirait ses copies cachées. Retirez-les.", bad = true))
+        fun go() { if (at == null) s.send(w) else { busy = true; s.schedule(w, at) { busy = false } } }
+        fun checked() {
+            val forgot = files.isEmpty() && w.draft.forwarded.isEmpty() && Regex("pi[èe]ces? jointes?|ci-joint", RegexOption.IGNORE_CASE).containsMatchIn(w.body)
+            if (forgot) s.ask = Ask("Pièce jointe oubliée ?", "Vous parlez d’une pièce jointe, mais il n’y en a pas.", "Envoyer quand même") { go() }
+            else if (w.draft.subject.isBlank()) s.ask = Ask("Envoyer sans objet ?", "Le message n’a pas d’objet.", "Envoyer") { go() }
+            else go()
+        }
+        if (w.draft.protect != "encrypt") return checked()
+        s.run {
+            val p: Possible = s.api.ask("possible") { arg("from", w.draft.from); arg("to", (w.draft.to + w.draft.cc).map { it.email }) }
+            if (p.encrypt) checked() else s.say(Notice("Impossible de chiffrer : pas de clé pour ${p.missing.joinToString()}. Demandez-lui de vous écrire d’abord, ou importez sa clé.", bad = true), 12_000)
+        }
+    }
+    var can by remember { mutableStateOf(Possible()) }
+    var shield by remember { mutableStateOf(false) }
+    var later by remember { mutableStateOf(false) }
+    var keyed by remember { mutableIntStateOf(0) }
+    LaunchedEffect(d.from, d.to, d.cc, keyed) { can = runCatching { s.api.ask<Possible?>("possible") { arg("from", d.from); arg("to", (d.to + d.cc).map { it.email }) } }.getOrNull() ?: Possible() }
+    fun protect(how: String) {
+        shield = false
+        if (how == "none" && start.draft.protect == "encrypt") {
+            s.ask = Ask("Répondre sans chiffrer ?", "Le message d’origine était chiffré. Son texte cité partirait en clair.", "Ne plus chiffrer", danger = true) { d = d.copy(protect = how); dirty = true }
+        } else if (how != "none" && !can.sign) {
+            s.ask = Ask("Créer une clé de chiffrement ?", "Une clé OpenPGP sera créée pour ${d.from} et rangée dans le coffre du téléphone. Vos correspondants la recevront avec vos prochains messages.", "Créer ma clé") {
+                s.run { s.api.raw("create_key") { arg("email", d.from) }; keyed++; d = d.copy(protect = how); dirty = true }
+            }
+        } else { d = d.copy(protect = how); dirty = true }
     }
     BackHandler { close() }
     LaunchedEffect(body.text, d.copy(draft = null), files) {
@@ -189,11 +215,26 @@ fun WriteScreen(s: State, start: Screen.Write) {
                 if (start.quote.isNotEmpty()) Help("Le message d’origine est joint à la suite du vôtre.", Modifier.padding(bottom = 20.dp))
             }
         }
-        // Collée au clavier : envoyer et joindre restent sous le pouce pendant la frappe.
-        HorizontalDivider(color = c.border)
-        Row(Modifier.fillMaxWidth().background(c.surface).padding(12.dp, 8.dp), Arrangement.spacedBy(10.dp)) {
-            Btn("Joindre", Modifier.weight(1f), Kind.Ghost, Icons.paperclip) { pick.launch(arrayOf("*/*")) }
-            Btn("Envoyer", Modifier.weight(1.6f), icon = Icons.paperPlane, enabled = !busy) { send() }
+        if (d.protect != "none") {
+            val bad = d.protect == "encrypt" && !can.encrypt && can.missing.isNotEmpty()
+            Row(Modifier.fillMaxWidth().background(if (bad) c.badSoft else c.soft).padding(16.dp, 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Ic(if (d.protect == "encrypt") Icons.lock else Icons.seal, size = 18.dp, tint = if (bad) c.bad else c.accentText)
+                Text(if (d.protect == "sign") "Signé : le destinataire pourra vérifier que ce message vient de vous." else if (bad) "Pas de clé pour ${can.missing.joinToString()}." else "Chiffré et signé. L’objet et les adresses restent lisibles.", fontSize = 13.sp, lineHeight = 18.sp)
+            }
+        }
+        // Collée au clavier : tout reste sous le pouce pendant la frappe.
+        Dock {
+            DockItem(Icons.paperclip, "Joindre un fichier", short = "Joindre") { pick.launch(arrayOf("*/*")) }
+            DockItem(if (d.protect == "encrypt") Icons.lock else if (d.protect == "sign") Icons.seal else Icons.lockOpen, "Protéger", on = d.protect != "none", short = when (d.protect) { "encrypt" -> "Chiffré"; "sign" -> "Signé"; else -> "Chiffrer" }) { shield = true }
+            Box {
+                DropdownMenu(shield, { shield = false }, containerColor = c.raised) {
+                    for ((id, name, icon) in listOf(Triple("encrypt", "Chiffrer et signer", Icons.lock), Triple("sign", "Signer seulement", Icons.seal), Triple("none", "Message ordinaire", Icons.lockOpen)))
+                        DropdownMenuItem({ Text(name) }, { protect(id) }, leadingIcon = { Ic(icon) }, trailingIcon = if (d.protect == id) ({ Ic(Icons.check) }) else null)
+                }
+            }
+            DockItem(Icons.clock, "Programmer l’envoi", enabled = !busy, short = "Plus tard") { later = true }
+            Box { LaterMenu(later, { later = false }) { send(it) } }
+            DockItem(Icons.paperPlane, "Envoyer", main = true, enabled = !busy) { send() }
         }
     }
 }

@@ -29,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -117,11 +118,15 @@ fun Root(s: State) = Box(Modifier.fillMaxSize().background(c.bg)) {
     when (val top = s.stack.last()) {
         Screen.List -> if (!s.ready) Unit else if (s.config.accounts.isEmpty()) Welcome(s) else ListScreen(s)
         is Screen.Read -> ReadScreen(s, top.row)
-        is Screen.Write -> WriteScreen(s, top)
+        // Un autre message par-dessus (lien « mailto: ») repart d'un écran neuf.
+        is Screen.Write -> key(top) { WriteScreen(s, top) }
         is Screen.AddAccount -> AccountScreen(s, top.existing)
         Screen.Settings -> SettingsScreen(s)
+        Screen.Cleanup -> CleanupScreen(s)
+        Screen.Later -> LaterScreen(s)
+        Screen.Keys -> KeysScreen(s)
     }
-    AnimatedVisibility(s.notice != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(12.dp, 12.dp, 12.dp, if (s.stack.last() is Screen.Settings || s.stack.last() is Screen.AddAccount) 12.dp else 76.dp)) {
+    AnimatedVisibility(s.notice != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(12.dp, 12.dp, 12.dp, if (s.stack.last().let { it is Screen.List || it is Screen.Read || it is Screen.Write }) 76.dp else 12.dp)) {
         val n = s.notice ?: return@AnimatedVisibility
         Row(
             Modifier.fillMaxWidth().clip(radius).background(c.high).border(1.dp, if (n.bad) c.bad else c.strong, radius).padding(start = 14.dp, end = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },

@@ -854,3 +854,172 @@ async fn time_and_place() {
     off.set_settings(set).unwrap();
     assert_eq!(off.store_usage(), 0);
 }
+
+/// Deux Pocket Mail qui ne se connaissent pas : la clé circule, puis tout est chiffré.
+#[tokio::test(flavor = "multi_thread")]
+async fn encrypted_exchange() {
+    use pocketmail_core::{later::now, model::*};
+    if std::env::var_os("POCKETMAIL_LIVE").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (port, outbox) = smtp().await;
+    let open = |n: &str| {
+        let s = MailService::open(dir.path().join(n), Arc::new(MemoryStore::default())).unwrap();
+        Arc::new(s.with_store(dir.path().join(format!("{n}-mails"))))
+    };
+    let (se, sf) = (open("erin.json"), open("fred.json"));
+    let add = async |s: &MailService, user: &str, pass: &str| {
+        let a = account(user, port, 11993, Security::Tls);
+        s.add_password_account(a, pass.into()).await.unwrap()
+    };
+    let e = add(&se, "erin@test.fr", "secret-e").await;
+    let f = add(&sf, "fred@test.fr", "secret-f").await;
+    let who = |m: &str| {
+        vec![Person {
+            name: String::new(),
+            email: m.into(),
+        }]
+    };
+    let draft = |a: &Account, to: &str, text: &str, protect| Draft {
+        account: a.id.clone(),
+        to: who(to),
+        subject: "Sujet".into(),
+        html: format!("<p>{text}</p>"),
+        protect,
+        ..Default::default()
+    };
+    // Remet le dernier message envoyé dans la réception du destinataire, et l'ouvre.
+    let receive = async |s: &MailService, a: &Account, pass: &str| {
+        let raw = outbox.lock().await.last().unwrap().1.clone();
+        let raw = raw.trim_end_matches(".\r\n").replace("\r\n..", "\r\n.");
+        deliver(&a.email, pass, &raw).await;
+        let inbox = Source {
+            account: a.id.clone(),
+            folder: "INBOX".into(),
+        };
+        let row = list(s, &[inbox], Query::default(), 5).await.rows.remove(0);
+        (at(&row), s.message(&at(&row), false).await.unwrap(), raw)
+    };
+    let fail = se
+        .send(&draft(&e, "fred@test.fr", "x", Protect::Encrypt), vec![])
+        .await;
+    assert!(
+        fail.unwrap_err()
+            .to_string()
+            .contains("Aucune clé pour erin")
+    );
+    se.create_key("erin@test.fr").unwrap();
+    assert!(se.create_key("erin@test.fr").is_err(), "jamais écrasée");
+    let own = sf.create_key("fred@test.fr").unwrap();
+    let fail = se
+        .send(&draft(&e, "fred@test.fr", "x", Protect::Encrypt), vec![])
+        .await;
+    assert!(
+        fail.unwrap_err()
+            .to_string()
+            .contains("pas de clé pour fred@test.fr")
+    );
+
+    // Un message ordinaire de Fred suffit à faire connaître sa clé.
+    sf.send(&draft(&f, "erin@test.fr", "coucou", Protect::None), vec![])
+        .await
+        .unwrap();
+    let (_, v, _) = receive(&se, &e, "secret-e").await;
+    assert!(v.security.is_none() && v.text.contains("coucou"));
+    let can = se
+        .possible("erin@test.fr", &["fred@test.fr".into()])
+        .unwrap();
+    assert!(can.sign && can.encrypt);
+    let keys = se.config.get().keys;
+    assert_eq!(
+        (keys.len(), keys[0].fingerprint.as_str()),
+        (1, own.fingerprint.as_str())
+    );
+
+    // Chiffré, avec une pièce jointe ; lisible aussi dans nos envoyés.
+    let file = || File {
+        name: "plan.txt".into(),
+        mime: "text/plain".into(),
+        data: b"coffre au fond".to_vec(),
+    };
+    let secret = draft(&e, "fred@test.fr", "mot magique", Protect::Encrypt);
+    let mut hidden = secret.clone();
+    hidden.bcc = who("cache@test.fr");
+    assert!(se.send(&hidden, vec![]).await.is_err());
+    assert_eq!(se.send(&secret, vec![file()]).await.unwrap(), None);
+    let (m, v, raw) = receive(&sf, &f, "secret-f").await;
+    assert!(!raw.contains("magique") && !raw.contains("plan.txt"));
+    let x = v.security.as_ref().unwrap();
+    assert!(v.text.contains("mot magique") && x.encrypted, "{x:?}");
+    assert_eq!(x.trust, Trust::New);
+    let part = &v.attachments[0];
+    assert_eq!(part.name, "plan.txt");
+    assert_eq!(
+        sf.attachment(&m, &part.part).await.unwrap(),
+        b"coffre au fond"
+    );
+    let sent = Source {
+        account: e.id.clone(),
+        folder: "Sent".into(),
+    };
+    let mine = list(&se, &[sent], Query::default(), 5).await.rows.remove(0);
+    let v = se.message(&at(&mine), false).await.unwrap();
+    assert!(v.text.contains("mot magique") && v.security.unwrap().trust == Trust::Known);
+
+    // Contrôle de vive voix : le prochain message l'affiche.
+    sf.verify_contact_key("erin@test.fr", Scheme::Pgp, true)
+        .unwrap();
+    assert_eq!(
+        sf.message(&m, false).await.unwrap().security.unwrap().trust,
+        Trust::Verified
+    );
+
+    // Brouillon : chiffré sur le serveur, repris en clair, pièce jointe comprise.
+    let kept = se.save_draft(&secret, vec![file()]).await.unwrap();
+    let raw = String::from_utf8(se.raw(&kept).await.unwrap()).unwrap();
+    assert!(!raw.contains("magique") && raw.contains("fred@test.fr"));
+    let v = se.message(&kept, false).await.unwrap();
+    assert!(v.text.contains("mot magique") && v.attachments[0].name == "plan.txt");
+
+    // Programmé : le brouillon est déjà la version finale, lisible par le destinataire.
+    let item = se.schedule(&secret, vec![], now() + 3600).await.unwrap();
+    se.move_later(&item.id, now() - 1).unwrap();
+    assert!(se.run_due().await[0].error.is_none());
+    let (_, v, _) = receive(&sf, &f, "secret-f").await;
+    assert!(v.text.contains("mot magique"));
+
+    // Signé seulement : lisible par tous, vérifiable par Fred.
+    se.send(&draft(&e, "fred@test.fr", "public", Protect::Sign), vec![])
+        .await
+        .unwrap();
+    let (_, v, raw) = receive(&sf, &f, "secret-f").await;
+    assert!(raw.contains("public") && !v.security.as_ref().unwrap().encrypted);
+    assert_eq!(v.security.unwrap().trust, Trust::Verified);
+
+    // Une nouvelle clé pour la même adresse est signalée, et ne remplace pas l'ancienne.
+    se.remove_own_key("erin@test.fr", Scheme::Pgp).unwrap();
+    let new = se.create_key("erin@test.fr").unwrap();
+    se.send(
+        &draft(&e, "fred@test.fr", "nouvelle", Protect::Sign),
+        vec![],
+    )
+    .await
+    .unwrap();
+    let (m, v, _) = receive(&sf, &f, "secret-f").await;
+    assert_eq!(v.security.unwrap().trust, Trust::Changed);
+    assert_ne!(sf.config.get().keys[0].fingerprint, new.fingerprint);
+    sf.accept_key(&m).await.unwrap();
+    assert_eq!(sf.config.get().keys[0].fingerprint, new.fingerprint);
+    assert_eq!(
+        sf.message(&m, false).await.unwrap().security.unwrap().trust,
+        Trust::Known
+    );
+
+    // Changer d'appareil emporte les clés.
+    let blob = sf.export("mot de passe long").unwrap();
+    let other = open("autre.json");
+    other.import(&blob, "mot de passe long").unwrap();
+    assert_eq!(other.own_keys().unwrap()[0].fingerprint, own.fingerprint);
+    assert_eq!(other.config.get().keys.len(), 1);
+}

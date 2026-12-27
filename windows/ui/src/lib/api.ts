@@ -25,6 +25,13 @@ export interface Moved { account: string, from: string, to: string, first: numbe
 export interface Sender { from: Person, count: number, unread: number, size: number, last: number, isList: boolean, sample: MsgRef, messages: MsgRef[] }
 export type Unsubscribed = { type: 'done' } | { type: 'open', url: string }
 export type Pending = { type: 'compose' } | { type: 'mailto', url: string } | { type: 'open', message: MsgRef } | { type: 'failed', draft: Draft, files: Picked[], message: string }
+export type Scheme = 'pgp' | 'smime'
+export type Protect = 'none' | 'sign' | 'encrypt'
+export type Trust = 'none' | 'verified' | 'known' | 'new' | 'changed' | 'expired' | 'mismatch' | 'unknown' | 'invalid'
+export interface Seal { scheme: Scheme, encrypted: boolean, trust: Trust, signer: string[], fingerprint: string, issuer: string, error: string | null }
+export interface OwnKey { email: string, scheme: Scheme, fingerprint: string, issuer: string, expires: number | null }
+export interface ContactKey extends OwnKey { verified: boolean }
+export interface Possible { sign: boolean, encrypt: boolean, missing: string[] }
 export type RuleField = 'from' | 'to' | 'cc' | 'subject' | 'body' | 'size' | 'attachment' | 'list'
 export type RuleOp = 'contains' | 'not_contains' | 'is' | 'starts_with' | 'ends_with' | 'regex' | 'above' | 'below'
 export type RuleAction = { type: 'move' | 'tag' | 'forward', value: string } | { type: 'mark_read' | 'flag' | 'archive' | 'trash' | 'junk' }
@@ -47,7 +54,7 @@ export interface Attachment { part: string, name: string, mime: string, size: nu
 export interface MessageView extends Row {
   replyTo: Person[], html: string | null, text: string, attachments: Attachment[], blockedImages: number
   unsubscribe: { url: string | null, mailto: string | null, oneClick: boolean } | null, dmarc: string | null
-  bcc: Person[], lookalike: string | null
+  bcc: Person[], lookalike: string | null, security: Seal | null
 }
 export interface Query {
   text?: string, from?: string, to?: string, subject?: string, body?: string, since?: string, before?: string
@@ -62,7 +69,7 @@ export interface Picked { id: string, name: string, size: number }
 export interface Forwarded { message: MsgRef, part: string, name: string, mime: string }
 export interface Draft {
   account: string, from: string, to: Person[], cc: Person[], bcc: Person[], subject: string, html: string
-  inReplyTo: string | null, references: string[], forwarded: Forwarded[], replied: MsgRef | null, draft: MsgRef | null
+  inReplyTo: string | null, references: string[], forwarded: Forwarded[], replied: MsgRef | null, draft: MsgRef | null, protect: Protect
 }
 export interface Failure { code: string, message: string }
 export type MailEvent =
@@ -135,5 +142,17 @@ export const api = {
   exportAccounts: (password: string) => invoke<boolean>('export_accounts', { password }),
   mailExport: (account: string, password: string) => invoke<string | null>('mail_export', { account, password }),
   importAccounts: (password: string) => invoke<number | null>('import_accounts', { password }),
+  ownKeys: () => invoke<OwnKey[]>('own_keys'),
+  contactKeys: () => invoke<ContactKey[]>('contact_keys'),
+  createKey: (email: string) => invoke<OwnKey>('create_key', { email }),
+  importOwnKey: (email: string, password: string) => invoke<OwnKey | null>('import_own_key', { email, password }),
+  exportOwnKey: (email: string, scheme: Scheme, password: string | null) => invoke<boolean>('export_own_key', { email, scheme, password }),
+  removeOwnKey: (email: string, scheme: Scheme) => invoke('remove_own_key', { email, scheme }),
+  importContactKey: () => invoke<string[]>('import_contact_key'),
+  importAttachedKey: (message: MsgRef, part: string) => invoke<string[]>('import_attached_key', { message, part }),
+  acceptKey: (message: MsgRef) => invoke('accept_key', { message }),
+  verifyContactKey: (email: string, scheme: Scheme, on: boolean) => invoke('verify_contact_key', { email, scheme, on }),
+  removeContactKey: (email: string, scheme: Scheme) => invoke('remove_contact_key', { email, scheme }),
+  possible: (from: string, to: string[]) => invoke<Possible>('possible', { from, to }),
   openUrl: (url: string) => invoke('open_url', { url })
 }

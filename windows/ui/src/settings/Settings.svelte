@@ -5,14 +5,15 @@
   import Accounts from './Accounts.svelte'
   import Ai from './Ai.svelte'
   import General from './General.svelte'
+  import Keys from './Keys.svelte'
   import Rules from './Rules.svelte'
   import Tags from './Tags.svelte'
   import Transfer from './Transfer.svelte'
 
   const TABS: [string, string, IconName][] = [
-    ['accounts', 'Comptes', 'user'], ['general', 'Général', 'gear'], ['rules', 'Règles', 'funnel'], ['tags', 'Étiquettes', 'tag'], ['ai', 'IA', 'robot'], ['transfer', 'Changer d’appareil', 'arrowsDownUp']
+    ['accounts', 'Comptes', 'user'], ['general', 'Général', 'gear'], ['rules', 'Règles', 'funnel'], ['tags', 'Étiquettes', 'tag'], ['keys', 'Chiffrement', 'lock'], ['ai', 'IA', 'robot'], ['transfer', 'Changer d’appareil', 'arrowsDownUp']
   ]
-  const Tab = $derived({ general: General, rules: Rules, tags: Tags, ai: Ai, transfer: Transfer }[store.settingsTab] ?? Accounts)
+  const Tab = $derived({ general: General, rules: Rules, tags: Tags, keys: Keys, ai: Ai, transfer: Transfer }[store.settingsTab] ?? Accounts)
 </script>
 
 <main>

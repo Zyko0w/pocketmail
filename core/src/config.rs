@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
-    model::{Account, Later, Settings},
+    model::{Account, ContactKey, Later, Settings},
     rules::Rule,
 };
 
@@ -22,6 +22,8 @@ pub struct Config {
     pub rules: Vec<Rule>,
     /// Rappels et envois programmés, propres à cet appareil.
     pub later: Vec<Later>,
+    /// Clés publiques et certificats des correspondants.
+    pub keys: Vec<ContactKey>,
 }
 
 pub struct ConfigStore {

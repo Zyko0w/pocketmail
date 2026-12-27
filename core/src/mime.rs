@@ -12,7 +12,7 @@ use mail_parser::{Address, HeaderValue, Message, MessageParser, MessagePart, Mim
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    model::{Attachment, MessageView, Person, Row, Source, Unsubscribe},
+    model::{Attachment, MessageView, Person, Row, Seal, Source, Unsubscribe},
     sanitize,
 };
 
@@ -164,6 +164,8 @@ pub struct Loaded {
     pub attachments: Vec<Attachment>,
     unsubscribe: Option<Unsubscribe>,
     dmarc: Option<String>,
+    #[serde(default)]
+    pub security: Option<Seal>,
     /// Présent si le message a été téléchargé en entier.
     #[serde(skip)]
     raw: Option<Vec<u8>>,
@@ -192,6 +194,15 @@ impl Loaded {
             0 => full(serde_json::from_slice(head).ok()?, body.to_vec()),
             _ => serde_json::from_slice(head).ok(),
         }
+    }
+
+    pub fn raw(&self) -> Option<&[u8]> {
+        self.raw.as_deref()
+    }
+
+    /// Vrai si le serveur a constaté que l'expéditeur affiché est usurpé.
+    pub fn forged(&self) -> bool {
+        self.dmarc.as_deref() == Some("fail")
     }
 
     /// Texte du message, pour les règles.
@@ -230,6 +241,7 @@ impl Loaded {
             dmarc: self.dmarc.clone(),
             bcc: self.bcc.clone(),
             lookalike: None,
+            security: self.security.clone(),
         }
     }
 
@@ -256,6 +268,7 @@ impl Loaded {
             attachments: vec![],
             unsubscribe: unsubscribe(headers),
             dmarc: dmarc(headers),
+            security: None,
             raw: None,
         }
     }

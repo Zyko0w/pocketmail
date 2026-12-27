@@ -381,6 +381,12 @@ impl Mcp {
             async {
                 let m = self.targets(Need::Read, std::slice::from_ref(&p))?.remove(0);
                 let v = self.service.message(&m, false).await?;
+                // Un secret ne part pas chez un tiers parce qu'une IA a voulu trier la boîte.
+                if v.security.as_ref().is_some_and(|s| s.encrypted) {
+                    return Err(Error::Denied(
+                        "ce message est chiffré ; son contenu reste privé".into(),
+                    ));
+                }
                 let text: String = v.text.chars().take(MAX_TEXT).collect();
                 Ok(json!({
                     "from": v.row.from, "to": v.row.to, "cc": v.row.cc, "subject": v.row.subject,

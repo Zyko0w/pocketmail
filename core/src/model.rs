@@ -281,6 +281,100 @@ pub struct MessageView {
     pub dmarc: Option<String>,
     /// Adresse habituelle du contact que l'expéditeur semble imiter.
     pub lookalike: Option<String>,
+    /// Présent si le message est chiffré ou signé.
+    pub security: Option<Seal>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scheme {
+    Pgp,
+    Smime,
+}
+
+/// Protection d'un message sortant. Chiffrer signe toujours aussi.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protect {
+    #[default]
+    None,
+    Sign,
+    Encrypt,
+}
+
+/// Que vaut la signature d'un message reçu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Trust {
+    /// Pas de signature.
+    None,
+    /// Clé contrôlée de vive voix par l'utilisateur.
+    Verified,
+    /// Même clé que les fois précédentes.
+    Known,
+    /// Première rencontre.
+    New,
+    /// Une autre clé que d'habitude.
+    Changed,
+    /// Clé expirée ou révoquée.
+    Expired,
+    /// Signé par quelqu'un d'autre que l'expéditeur affiché.
+    Mismatch,
+    /// Aucune clé pour vérifier.
+    Unknown,
+    /// Message modifié ou signature fausse.
+    Invalid,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Seal {
+    pub scheme: Scheme,
+    pub encrypted: bool,
+    pub trust: Trust,
+    /// Adresses inscrites dans la clé du signataire.
+    pub signer: Vec<String>,
+    pub fingerprint: String,
+    pub issuer: String,
+    /// Pourquoi le message n'a pas pu être ouvert.
+    pub error: Option<String>,
+}
+
+/// Clé publique ou certificat d'un correspondant.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactKey {
+    pub email: String,
+    pub scheme: Scheme,
+    pub fingerprint: String,
+    pub issuer: String,
+    #[serde(default)]
+    pub expires: Option<i64>,
+    #[serde(default)]
+    pub verified: bool,
+    /// Clé OpenPGP « armored », ou certificat DER en base64.
+    pub data: String,
+}
+
+/// Notre propre clé, sans sa partie secrète.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OwnKey {
+    pub email: String,
+    pub scheme: Scheme,
+    pub fingerprint: String,
+    pub issuer: String,
+    pub expires: Option<i64>,
+}
+
+/// Ce qu'il est possible de faire pour ces destinataires.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Possible {
+    pub sign: bool,
+    pub encrypt: bool,
+    /// Destinataires sans clé connue.
+    pub missing: Vec<String>,
 }
 
 /// Trace d'un déplacement, pour pouvoir l'annuler.

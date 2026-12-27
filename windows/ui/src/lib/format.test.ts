@@ -8,7 +8,7 @@ const row = (uid: number, messageId: string, references: string[] = []): Row => 
 })
 const view = (over: Partial<MessageView> = {}): MessageView => ({
   ...row(1, 'm1', ['m0']), to: [{ name: '', email: 'Moi@x.fr' }, { name: 'Léo', email: 'leo@x.fr' }], replyTo: [], html: null,
-  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, bcc: [], lookalike: null, ...over
+  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, bcc: [], lookalike: null, security: null, ...over
 })
 
 describe('conversations', () => {
@@ -59,6 +59,11 @@ describe('réponses', () => {
   it('répond à tous sans s’inclure', () => {
     const d = replyDraft(view(), 'all', ['moi@x.fr'], '')
     expect([d.to.map((p) => p.email), d.cc.map((p) => p.email), d.references]).toEqual([['zoe@x.fr'], ['leo@x.fr'], ['m0', 'm1']])
+  })
+  it('garde le chiffrement en répondant à un message chiffré', () => {
+    const seal = { scheme: 'pgp' as const, encrypted: true, trust: 'known' as const, signer: [], fingerprint: '', issuer: '', error: null }
+    expect((['reply', 'all', 'forward'] as const).map((k) => replyDraft(view({ security: seal }), k, ['moi@x.fr'], '').protect)).toEqual(['encrypt', 'encrypt', 'encrypt'])
+    expect(replyDraft(view(), 'reply', ['moi@x.fr'], '').protect).toBe('none')
   })
   it('échappe le texte cité', () => {
     expect(replyDraft(view(), 'reply', ['moi@x.fr'], '').html).toContain('&lt;b&gt;salut')

@@ -29,6 +29,16 @@ class Fake(private var config: Config = sample) : Engine {
             "read_all" -> ok(5)
             "move_to_role", "move" -> ok(listOf(Moved("a", "INBOX", "Archive", 5, listOf("x"))))
             "undo_move" -> ok(1)
+            "schedule" -> ok(Later("l", "send", "a", 1_900_000_000, "Rendez-vous"))
+            "unsubscribe" -> ok(Unsubscribed("done"))
+            "senders" -> ok(listOf(
+                Sender(Person("Lettre Design", "hello@lettre.design"), 312, 290, 41_000_000, NOW, true, MsgRef("a", "INBOX", 94), listOf(MsgRef("a", "INBOX", 94))),
+                Sender(Person("SNCF Connect", "info@sncf.fr"), 87, 12, 9_000_000, NOW - 90_000, false, MsgRef("a", "INBOX", 99), listOf(MsgRef("a", "INBOX", 99))),
+            ))
+            "conversation" -> ok(listOf(rows[0], rows[0].copy(folder = "Sent", uid = 3, messageId = "m9", from = Person("Camille", "camille@gmail.com"), subject = "Maquettes : notre réponse")))
+            "possible" -> ok(if (text.contains("inconnu")) Possible(true, false, listOf("inconnu@x.fr")) else Possible(true, true))
+            "own_keys" -> ok(listOf(Key("camille@gmail.com", "pgp", "0F1E2D3C4B5A69788796A5B4C3D2E1F000112233", "Camille")))
+            "contact_keys" -> ok(listOf(Key("lea@client.fr", "pgp", "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678", "Léa Robin", verified = true)))
             "cached" -> ok(emptyList<Row>())
             "message" -> ok(if (text.contains("\"uid\":95")) phishing else message)
             "save_draft" -> ok(MsgRef("a", "Drafts", 7))
@@ -56,7 +66,7 @@ class Fake(private var config: Config = sample) : Engine {
             val (from, subject, account) = lines[i % 8]
             Row(account, "INBOX", 100L - i, if (i < 8) from else Person("Atelier n° $i"), listOf(Person("Camille", "camille@gmail.com"), Person("Hugo Petit", "hugo@studio-nord.fr")), subject = if (i < 8) subject else "$subject ($i)", date = NOW - i * 7200, messageId = "m$i", references = if (i == 0) listOf("m2") else emptyList(), hasAttachments = i % 4 == 0, seen = i > 4, flagged = i == 4, answered = i == 7, tags = if (i == 0) listOf("\$label2") else emptyList())
         }
-        val message = Message(text = "Bonjour Camille,\n\nVoici les maquettes de la page d’accueil. La version B me semble la plus claire, surtout sur téléphone.\n\nOn en parle demain à 10 h ?\n\nInès", attachments = listOf(Attachment("2", "maquettes-v3.pdf", "application/pdf", 2_400_000)), dmarc = "pass")
+        val message = Message(security = Seal("pgp", encrypted = true, trust = "known", signer = listOf("ines@studio-nord.fr")), text = "Bonjour Camille,\n\nVoici les maquettes de la page d’accueil. La version B me semble la plus claire, surtout sur téléphone.\n\nOn en parle demain à 10 h ?\n\nInès", attachments = listOf(Attachment("2", "maquettes-v3.pdf", "application/pdf", 2_400_000)), dmarc = "pass")
         val phishing = Message(text = "Cliquez vite.", blockedImages = 3, dmarc = "fail")
     }
 }

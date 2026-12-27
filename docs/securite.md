@@ -5,7 +5,7 @@
 | Donnée | Emplacement |
 | --- | --- |
 | Comptes, réglages, règles | `%APPDATA%\PocketMail\config.json`, sans mot de passe |
-| Mots de passe et jetons | Gestionnaire d'identification de Windows |
+| Mots de passe, jetons, clés de chiffrement privées | Gestionnaire d'identification de Windows |
 | Derniers mails, liste des dossiers, correspondants | `%LOCALAPPDATA%\PocketMail\mails`, chiffrés, effacés d'eux-mêmes |
 | Rappels et envois programmés | `config.json` : date, objet et identifiant du message ; le contenu reste sur le serveur |
 | Pièce jointe ouverte par un autre logiciel | dossier temporaire, vidé au démarrage et à la fermeture |
@@ -28,6 +28,7 @@ WebView2 tourne en navigation privée. Windows peut toutefois écrire de la mém
 - **Expéditeurs** : alerte si un inconnu porte le nom d'un de vos correspondants, ou un domaine à une lettre près.
 - **Désabonnement direct** : HTTPS seulement, sans redirection, jamais vers une adresse du réseau local.
 - **Pièces jointes** : nom neutralisé et marque « provenant d'Internet », pour que SmartScreen et Office s'en méfient. Seuls les documents courants s'ouvrent directement ; un programme doit d'abord être enregistré.
+- **Messages chiffrés** : ouverts en mémoire seulement ; la réserve locale garde leur version chiffrée. Images distantes jamais chargées d'office, et jamais avec S/MIME, faute de contrôle d'intégrité. Seuls les messages chiffrés en entier sont ouverts.
 - **Export** : Argon2id (64 Mio) et XChaCha20-Poly1305. Les jetons Google et Microsoft n'y figurent pas.
 - **OAuth** : navigateur du système, PKCE et `state`, retour sur `localhost`.
 
