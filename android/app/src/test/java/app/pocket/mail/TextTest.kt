@@ -58,4 +58,11 @@ class TextTest {
         assertEquals("facturefdp.exe", safeName("facture\u202efdp.exe"))
         assertEquals("fichier", safeName(" .. "))
     }
+
+    @Test fun etiquetteParSonNom() = assertEquals("\$label4", query("tag:\"a faire\"", "all", listOf(Tag("\$label4", "À faire", ""))).tag)
+
+    @Test fun datesToujoursAVenir() {
+        val sunday = java.time.ZonedDateTime.of(2026, 12, 27, 22, 0, 0, 0, java.time.ZoneId.of("Europe/Paris"))
+        assertEquals(listOf("Dans 3 heures", "Demain matin", "Dans une semaine"), moments(sunday).map { it.first })
+    }
 }

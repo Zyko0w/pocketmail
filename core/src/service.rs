@@ -1,7 +1,7 @@
 //! Façade utilisée par l'interface et par le serveur MCP.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
@@ -20,9 +20,10 @@ use crate::{
     imap::{self, Acquired, Conn, Credential, Lease, Pool},
     mime::{self, Loaded},
     model::*,
-    oauth, provider,
+    oauth, privacy, provider,
     rules::{self, Action, Rule},
     secrets::SecretStore,
+    store::{Limits, Store},
     tls,
 };
 
@@ -50,6 +51,31 @@ struct Live {
     folders: Mutex<Option<(Instant, Vec<Folder>)>>,
 }
 
+/// Premiers messages d'un dossier, tels que vus la dernière fois.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Top {
+    validity: u32,
+    rows: Vec<Row>,
+}
+
+const TOP: usize = 100;
+/// Messages récents téléchargés d'avance, pour les lire sans réseau.
+const AHEAD: usize = 40;
+const MAX_CONTACTS: usize = 2_000;
+
+/// Résultat d'une relève.
+pub struct Arrivals {
+    pub top: u32,
+    /// Messages restés en place.
+    pub rows: Vec<Row>,
+    /// Règles qui n'ont pas pu s'appliquer.
+    pub problems: Vec<String>,
+}
+
+fn unreachable(e: &Error) -> bool {
+    matches!(e, Error::Connect { .. } | Error::Timeout)
+}
+
 pub struct MailService {
     pub config: ConfigStore,
     secrets: Arc<dyn SecretStore>,
@@ -57,6 +83,14 @@ pub struct MailService {
     live: Mutex<HashMap<String, Arc<Live>>>,
     folders: Mutex<Folders>,
     bodies: Mutex<Weighted<MsgRef, Arc<Loaded>>>,
+    store: Option<Store>,
+    tops: Mutex<HashMap<Source, Top>>,
+    contacts: Mutex<HashMap<String, Vec<Person>>>,
+    /// Messages que nous venons de remettre en réception : ni nouveaux, ni à trier.
+    placed: Mutex<HashSet<String>>,
+    pub(crate) due: AsyncMutex<()>,
+    /// Client sans redirection, pour les adresses venues d'un mail.
+    pub(crate) direct: reqwest::Client,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -84,12 +118,16 @@ struct Part {
 impl MailService {
     pub fn open(config: impl Into<PathBuf>, secrets: Arc<dyn SecretStore>) -> Result<Self> {
         tls::init();
-        let http = reqwest::Client::builder()
-            .use_preconfigured_tls(tls::system()?)
-            .https_only(true)
-            .timeout(Duration::from_secs(20))
-            .build()
-            .map_err(|e| Error::invalid(e.to_string()))?;
+        let client = |policy| -> Result<reqwest::Client> {
+            reqwest::Client::builder()
+                .use_preconfigured_tls(tls::system()?)
+                .https_only(true)
+                .redirect(policy)
+                .timeout(Duration::from_secs(20))
+                .build()
+                .map_err(|e| Error::invalid(e.to_string()))
+        };
+        let http = client(reqwest::redirect::Policy::default())?;
         Ok(Self {
             config: ConfigStore::open(config)?,
             secrets,
@@ -97,7 +135,218 @@ impl MailService {
             live: Mutex::default(),
             folders: Mutex::default(),
             bodies: Mutex::new(Weighted::new(BODY_CACHE)),
+            store: None,
+            tops: Mutex::default(),
+            contacts: Mutex::default(),
+            placed: Mutex::default(),
+            due: AsyncMutex::default(),
+            direct: client(reqwest::redirect::Policy::none())?,
         })
+    }
+
+    /// Garde les derniers mails, chiffrés, dans ce dossier. Sans cet appel (mode MCP), rien
+    /// n'est écrit. Un coffre indisponible désactive la réserve sans empêcher de démarrer.
+    #[must_use]
+    pub fn with_store(mut self, dir: impl Into<PathBuf>) -> Self {
+        let limits = Self::limits(&self.config.get().settings);
+        self.store = Store::open(dir.into(), self.secrets.as_ref(), limits).ok();
+        self.tidy();
+        self
+    }
+
+    fn limits(s: &Settings) -> Limits {
+        Limits {
+            days: s.keep_days,
+            bytes: u64::from(s.keep_mb) << 20,
+        }
+    }
+
+    // ---- Réserve locale ----------------------------------------------------------------
+
+    pub fn tidy(&self) {
+        if let Some(s) = &self.store {
+            s.tidy();
+        }
+    }
+
+    pub fn store_usage(&self) -> u64 {
+        self.store.as_ref().map_or(0, Store::usage)
+    }
+
+    pub fn clear_store(&self) {
+        lock(&self.tops).clear();
+        if let Some(s) = &self.store {
+            s.clear();
+        }
+    }
+
+    fn top(&self, s: &Source) -> Option<Top> {
+        if let Some(t) = lock(&self.tops).get(s) {
+            return Some(t.clone());
+        }
+        let t: Top = self
+            .store
+            .as_ref()?
+            .get_json(&s.account, "rows", &s.folder)?;
+        lock(&self.tops).insert(s.clone(), t.clone());
+        Some(t)
+    }
+
+    fn set_top(&self, s: &Source, t: Top) {
+        if let Some(store) = &self.store {
+            store.put_json(&s.account, "rows", &s.folder, &t);
+        }
+        lock(&self.tops).insert(s.clone(), t);
+    }
+
+    fn edit_top(&self, s: &Source, f: impl FnOnce(&mut Vec<Row>)) {
+        if let Some(mut t) = self.top(s) {
+            f(&mut t.rows);
+            self.set_top(s, t);
+        }
+    }
+
+    /// Derniers messages connus, sans toucher au réseau : de quoi afficher tout de suite.
+    pub fn cached(&self, sources: &[Source]) -> Vec<Row> {
+        let tops: Vec<Vec<Row>> = sources
+            .iter()
+            .filter_map(|s| self.top(s))
+            .map(|t| t.rows)
+            .collect();
+        merge(tops.iter().map(Vec::as_slice).collect(), TOP).0
+    }
+
+    /// Un UID ne vaut que pour une version du dossier : elle fait partie de la clé.
+    fn body_id(&self, m: &MsgRef) -> Option<String> {
+        let s = Source {
+            account: m.account.clone(),
+            folder: m.folder.clone(),
+        };
+        let live = lock(&self.folders).peek(&s).map(|f| f.validity);
+        let validity = live
+            .filter(|v| *v > 0)
+            .or_else(|| self.top(&s).map(|t| t.validity))
+            .filter(|v| *v > 0)?;
+        Some(format!("{}\n{validity}\n{}", m.folder, m.uid))
+    }
+
+    fn keep_body(&self, m: &MsgRef, l: &Loaded) {
+        if let Some(s) = self.store.as_ref().filter(|s| s.enabled())
+            && let Some(id) = self.body_id(m)
+            && let Some(data) = l.pack()
+        {
+            s.put(&m.account, "body", &id, &data);
+        }
+    }
+
+    /// Télécharge d'avance les derniers mails de la réception pour les lire sans réseau.
+    pub async fn prefetch(&self, account: &str) -> Result<()> {
+        let Some(store) = self.store.as_ref().filter(|s| s.enabled()) else {
+            return Ok(());
+        };
+        let source = Source {
+            account: account.into(),
+            folder: "INBOX".into(),
+        };
+        self.list(vec![source.clone()], None, Query::default(), 60)
+            .await?;
+        let oldest = crate::later::now() - i64::from(self.config.get().settings.keep_days) * 86_400;
+        let wanted: Vec<Row> = self
+            .top(&source)
+            .unwrap_or_default()
+            .rows
+            .into_iter()
+            .take(AHEAD)
+            .filter(|r| r.size <= SMALL && r.date > oldest)
+            .filter(|r| {
+                self.body_id(&at(r))
+                    .is_some_and(|id| !store.has(account, "body", &id))
+            })
+            .collect();
+        for part in wanted.chunks(8) {
+            let mut lease = self.lease(account, Some("INBOX")).await?;
+            let uids: Vec<u32> = part.iter().map(|r| r.uid).collect();
+            let got = lease.conn.fetch(&uids, "(UID BODY.PEEK[])").await?;
+            lease.done();
+            for f in got {
+                if let Some(row) = part.iter().find(|r| Some(r.uid) == f.uid)
+                    && let Some(raw) = f.body()
+                    && let Some(l) = mime::full(row.clone(), raw.to_vec())
+                {
+                    self.keep_body(&at(row), &l);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // ---- Correspondants ----------------------------------------------------------------
+
+    fn contacts_of(&self, account: &str) -> Vec<Person> {
+        if let Some(c) = lock(&self.contacts).get(account) {
+            return c.clone();
+        }
+        let known: Vec<Person> = self
+            .store
+            .as_ref()
+            .and_then(|s| s.get_json(account, "contacts", ""))
+            .unwrap_or_default();
+        lock(&self.contacts).insert(account.into(), known.clone());
+        known
+    }
+
+    fn all_contacts(&self) -> Vec<Person> {
+        let accounts = self.config.get().accounts;
+        accounts
+            .iter()
+            .flat_map(|a| self.contacts_of(&a.id))
+            .collect()
+    }
+
+    /// Retient les personnes à qui l'on écrit, la plus récente en tête.
+    fn learn<'a>(&self, account: &str, people: impl Iterator<Item = &'a Person>) {
+        let mut known = self.contacts_of(account);
+        for p in people.filter(|p| p.email.contains('@')) {
+            let mut p = p.clone();
+            if let Some(i) = known
+                .iter()
+                .position(|k| k.email.eq_ignore_ascii_case(&p.email))
+            {
+                let old = known.remove(i);
+                if p.name.is_empty() {
+                    p.name = old.name;
+                }
+            }
+            known.insert(0, p);
+        }
+        known.truncate(MAX_CONTACTS);
+        if let Some(s) = &self.store {
+            s.put_json(account, "contacts", "", &known);
+        }
+        lock(&self.contacts).insert(account.into(), known);
+    }
+
+    /// Première fois : les destinataires des derniers messages envoyés.
+    pub async fn seed_contacts(&self, account: &str) -> Result<()> {
+        if !self.contacts_of(account).is_empty() {
+            return Ok(());
+        }
+        let Some(folder) = self.role(account, Role::Sent).await? else {
+            return Ok(());
+        };
+        let source = Source {
+            account: account.into(),
+            folder,
+        };
+        let page = self.list(vec![source], None, Query::default(), 200).await?;
+        let people: Vec<&Person> = page
+            .rows
+            .iter()
+            .rev()
+            .flat_map(|r| r.to.iter().chain(&r.cc))
+            .collect();
+        self.learn(account, people.into_iter());
+        Ok(())
     }
 
     // ---- Comptes -----------------------------------------------------------------------
@@ -237,9 +486,17 @@ impl MailService {
         self.config.update(|c| {
             c.accounts.retain(|a| a.id != id);
             c.rules.retain(|r| r.account.as_deref() != Some(id));
+            c.later.retain(|l| l.account != id);
+            c.settings.favorites.retain(|s| s.account != id);
+            c.settings.watched.retain(|s| s.account != id);
             Ok(())
         })?;
         self.forget(id);
+        lock(&self.tops).retain(|s, _| s.account != id);
+        lock(&self.contacts).remove(id);
+        if let Some(s) = &self.store {
+            s.forget_account(id);
+        }
         Ok(())
     }
 
@@ -250,6 +507,12 @@ impl MailService {
     }
 
     pub fn set_settings(&self, settings: Settings) -> Result<()> {
+        if let Some(t) = settings.tags.iter().find(|t| imap::keyword(&t.id).is_err()) {
+            return Err(Error::invalid(format!("Étiquette invalide : {}", t.name)));
+        }
+        if let Some(s) = &self.store {
+            s.set_limits(Self::limits(&settings));
+        }
         self.config.update(|c| {
             c.settings = settings;
             Ok(())
@@ -307,7 +570,7 @@ impl MailService {
         serde_json::from_str(&raw).map_err(|_| Error::NeedsReauth)
     }
 
-    async fn credential(&self, account: &Account) -> Result<Credential> {
+    pub(crate) async fn credential(&self, account: &Account) -> Result<Credential> {
         if account.needs_auth {
             return Err(Error::NeedsReauth);
         }
@@ -347,7 +610,7 @@ impl MailService {
         Conn::open(account, &self.credential(account).await?).await
     }
 
-    async fn lease(&self, account: &str, folder: Option<&str>) -> Result<Lease> {
+    pub(crate) async fn lease(&self, account: &str, folder: Option<&str>) -> Result<Lease> {
         let account = self.config.account(account)?;
         let pool = self.live(&account.id).pool.clone();
         match pool.acquire(folder).await? {
@@ -365,6 +628,24 @@ impl MailService {
     // ---- Dossiers ----------------------------------------------------------------------
 
     pub async fn folders(&self, account: &str, fresh: bool) -> Result<Vec<Folder>> {
+        match self.live_folders(account, fresh).await {
+            Ok(list) => {
+                if let Some(s) = &self.store {
+                    s.put_json(account, "folders", "", &list);
+                }
+                Ok(list)
+            }
+            // Sans réseau, la dernière liste connue permet de naviguer dans la réserve.
+            Err(e) if unreachable(&e) => self
+                .store
+                .as_ref()
+                .and_then(|s| s.get_json(account, "folders", ""))
+                .ok_or(e),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn live_folders(&self, account: &str, fresh: bool) -> Result<Vec<Folder>> {
         let live = self.live(account);
         if !fresh
             && let Some((at, f)) = lock(&live.folders).as_ref()
@@ -498,10 +779,50 @@ impl MailService {
             None => encoded,
         };
         let mut lease = self.lease(account, None).await?;
-        lease.conn.session.rename(path, dest).await?;
+        lease.conn.session.rename(path, &dest).await?;
         lease.done();
         self.stale_folders(account);
-        Ok(())
+        self.follow_rename(account, path, &dest, &f.delimiter)
+    }
+
+    /// Règles, favoris et dossiers surveillés suivent le nouveau nom, sous-dossiers compris.
+    fn follow_rename(&self, account: &str, old: &str, new: &str, sep: &str) -> Result<()> {
+        let below = format!("{old}{sep}");
+        let fix = |p: &mut String| {
+            if p == old {
+                *p = new.into();
+            } else if !sep.is_empty()
+                && let Some(rest) = p.strip_prefix(&below)
+            {
+                *p = format!("{new}{sep}{rest}");
+            }
+        };
+        self.config.update(|c| {
+            for r in c
+                .rules
+                .iter_mut()
+                .filter(|r| r.account.as_deref() == Some(account))
+            {
+                for a in &mut r.actions {
+                    if let Action::Move(p) = a {
+                        fix(p);
+                    }
+                }
+            }
+            let s = &mut c.settings;
+            for x in s.favorites.iter_mut().chain(&mut s.watched) {
+                if x.account == account {
+                    fix(&mut x.folder);
+                }
+            }
+            for l in c.later.iter_mut().filter(|l| l.account == account) {
+                fix(&mut l.folder);
+            }
+            if let Some(a) = c.accounts.iter_mut().find(|a| a.id == account) {
+                a.roles.values_mut().for_each(fix);
+            }
+            Ok(())
+        })
     }
 
     pub async fn delete_folder(&self, account: &str, path: &str) -> Result<()> {
@@ -518,7 +839,22 @@ impl MailService {
         lease.conn.session.delete(path).await?;
         lease.done();
         self.stale_folders(account);
-        Ok(())
+        self.config.update(|c| {
+            // Une règle vers un dossier disparu échouerait à chaque mail.
+            for r in &mut c.rules {
+                if r.account.as_deref() == Some(account)
+                    && r.actions
+                        .iter()
+                        .any(|a| matches!(a, Action::Move(p) if p == path))
+                {
+                    r.enabled = false;
+                }
+            }
+            let gone = |s: &Source| s.account == account && s.folder == path;
+            c.settings.favorites.retain(|s| !gone(s));
+            c.settings.watched.retain(|s| !gone(s));
+            Ok(())
+        })
     }
 
     // ---- Listes et recherche -----------------------------------------------------------
@@ -542,6 +878,7 @@ impl MailService {
                 })
                 .collect()
         });
+        let plain = query == Query::default();
         let live: Vec<&Cursor> = starts.iter().filter(|c| c.before > 1).collect();
         let results = join_all(live.iter().map(|c| self.part(c, &query, &filter, limit))).await;
         let parts = live.into_iter().zip(results);
@@ -555,6 +892,21 @@ impl MailService {
                         code: e.code().into(),
                         message: e.to_string(),
                     });
+                    // Hors ligne : ce que l'on a déjà vu vaut mieux qu'une liste vide.
+                    if plain
+                        && c.before == u32::MAX
+                        && unreachable(&e)
+                        && let Some(t) = self.top(&c.source)
+                    {
+                        ok.push((
+                            c.before,
+                            Part {
+                                source: c.source.clone(),
+                                rows: t.rows,
+                                floor: 0,
+                            },
+                        ));
+                    }
                     // Conservé pour que la page suivante retente cette source.
                     if c.before != u32::MAX {
                         next.push(c.clone());
@@ -564,16 +916,7 @@ impl MailService {
         }
         // Fusion : chaque source reste dans l'ordre de ses UID, donc aucun message n'est
         // sauté même si les dates sont incohérentes.
-        let mut heads = vec![0usize; ok.len()];
-        let mut rows = Vec::with_capacity(limit);
-        while rows.len() < limit {
-            let best = (0..ok.len())
-                .filter_map(|i| ok[i].1.rows.get(heads[i]).map(|r| (r.date, i)))
-                .max_by_key(|(d, _)| *d);
-            let Some((_, i)) = best else { break };
-            rows.push(ok[i].1.rows[heads[i]].clone());
-            heads[i] += 1;
-        }
+        let (rows, heads) = merge(ok.iter().map(|(_, p)| p.rows.as_slice()).collect(), limit);
         for (i, (before, p)) in ok.into_iter().enumerate() {
             let before = if heads[i] == p.rows.len() {
                 p.floor
@@ -610,6 +953,7 @@ impl MailService {
             );
             if m.exists == 0 {
                 lease.done();
+                self.set_top(&source, Top::default());
                 return Ok(Part {
                     source,
                     rows: vec![],
@@ -627,6 +971,19 @@ impl MailService {
                 .max(1);
             let rows = self.rows_by_seq(conn, &source, from, exists).await?;
             lease.done();
+            // Une petite relève ne doit pas raccourcir la liste gardée.
+            if limit >= 50 || from == 1 {
+                let validity = lock(&self.folders).entry(&source).validity;
+                let mut kept = rows.clone();
+                kept.truncate(TOP);
+                self.set_top(
+                    &source,
+                    Top {
+                        validity,
+                        rows: kept,
+                    },
+                );
+            }
             let floor = if from == 1 {
                 0
             } else {
@@ -693,7 +1050,12 @@ impl MailService {
         self.refresh(conn, s, &flags).await
     }
 
-    async fn rows_by_uid(&self, conn: &mut Conn, s: &Source, uids: &[u32]) -> Result<Vec<Row>> {
+    pub(crate) async fn rows_by_uid(
+        &self,
+        conn: &mut Conn,
+        s: &Source,
+        uids: &[u32],
+    ) -> Result<Vec<Row>> {
         let known = {
             let mut folders = lock(&self.folders);
             let state = folders.entry(s);
@@ -755,6 +1117,13 @@ impl MailService {
             return vec![];
         }
         let mut found: HashMap<String, (Person, usize)> = HashMap::new();
+        // Quelqu'un à qui l'on a déjà écrit passe avant un expéditeur de passage.
+        for p in self.all_contacts() {
+            let email = p.email.to_lowercase();
+            if email.contains(&needle) || p.name.to_lowercase().contains(&needle) {
+                found.insert(email, (p, 1_000));
+            }
+        }
         for r in lock(&self.folders).rows() {
             for p in std::iter::once(&r.from).chain(&r.to).chain(&r.cc) {
                 let email = p.email.to_lowercase();
@@ -774,6 +1143,16 @@ impl MailService {
 
     async fn load(&self, m: &MsgRef) -> Result<Arc<Loaded>> {
         if let Some(l) = lock(&self.bodies).get(m) {
+            return Ok(l);
+        }
+        if let Some(s) = &self.store
+            && let Some(id) = self.body_id(m)
+            && let Some(l) = s
+                .get(&m.account, "body", &id)
+                .and_then(|d| Loaded::unpack(&d))
+        {
+            let l = Arc::new(l);
+            lock(&self.bodies).insert(m.clone(), l.clone(), l.weight());
             return Ok(l);
         }
         let source = Source {
@@ -822,6 +1201,7 @@ impl MailService {
         {
             r.has_attachments = loaded.row.has_attachments;
         }
+        self.keep_body(m, &loaded);
         let loaded = Arc::new(loaded);
         lock(&self.bodies).insert(m.clone(), loaded.clone(), loaded.weight());
         Ok(loaded)
@@ -860,13 +1240,115 @@ impl MailService {
             account: m.account.clone(),
             folder: m.folder.clone(),
         };
-        if let Some(r) = lock(&self.folders)
+        let live = lock(&self.folders)
             .peek(&source)
-            .and_then(|f| f.rows.get(&m.uid))
-        {
-            view.row = r.clone();
+            .and_then(|f| f.rows.get(&m.uid).cloned());
+        let known = live.or_else(|| self.top(&source)?.rows.into_iter().find(|r| r.uid == m.uid));
+        if let Some(r) = known {
+            view.row = Row {
+                has_attachments: view.row.has_attachments,
+                ..r
+            };
+        }
+        let own = self.config.get().accounts.iter().any(|a| {
+            std::iter::once(&a.email)
+                .chain(&a.aliases)
+                .any(|e| e.eq_ignore_ascii_case(&view.row.from.email))
+        });
+        if !own {
+            view.lookalike = privacy::lookalike(&view.row.from, &self.all_contacts());
         }
         Ok(view)
+    }
+
+    /// Ligne d'un message, relue au serveur si elle n'est pas connue.
+    pub async fn row(&self, m: &MsgRef) -> Result<Row> {
+        let source = Source {
+            account: m.account.clone(),
+            folder: m.folder.clone(),
+        };
+        let known = lock(&self.folders)
+            .peek(&source)
+            .and_then(|f| f.rows.get(&m.uid).cloned());
+        if let Some(r) = known {
+            return Ok(r);
+        }
+        let mut lease = self.lease(&m.account, Some(&m.folder)).await?;
+        let row = self
+            .rows_by_uid(&mut lease.conn, &source, &[m.uid])
+            .await?
+            .pop();
+        lease.done();
+        row.ok_or_else(|| Error::NotFound("ce message a été déplacé ou supprimé.".into()))
+    }
+
+    /// Retrouve un message par son identifiant, qui survit aux déplacements.
+    pub async fn find(&self, account: &str, folder: &str, id: &str) -> Result<Option<MsgRef>> {
+        if id.is_empty() {
+            return Ok(None);
+        }
+        let mut lease = self.lease(account, Some(folder)).await?;
+        // Une connexion en réserve peut ignorer les derniers arrivés.
+        lease.conn.select(folder).await?;
+        let uids = lease.conn.search(&[imap::header("MESSAGE-ID", id)]).await?;
+        lease.done();
+        Ok(uids.first().map(|&uid| MsgRef {
+            account: account.into(),
+            folder: folder.into(),
+            uid,
+        }))
+    }
+
+    /// Toute la conversation, nos réponses comprises, du plus ancien au plus récent.
+    pub async fn conversation(&self, m: &MsgRef) -> Result<Vec<Row>> {
+        let row = self.row(m).await?;
+        let mut ids: Vec<String> = row.references.iter().rev().take(12).cloned().collect();
+        ids.push(row.message_id.clone());
+        ids.retain(|i| !i.is_empty());
+        if ids.is_empty() {
+            return Ok(vec![row]);
+        }
+        let folders = self.folders(&m.account, false).await?;
+        let has = |r: Role| {
+            folders
+                .iter()
+                .find(|f| f.role == Some(r))
+                .map(|f| f.path.clone())
+        };
+        // Gmail : « Tous les messages » contient tout, sans doublon.
+        let mut places: Vec<String> = match has(Role::All) {
+            Some(all) => vec![all],
+            None => [Role::Inbox, Role::Sent, Role::Archive]
+                .into_iter()
+                .filter_map(has)
+                .collect(),
+        };
+        if !places.contains(&m.folder) && has(Role::All).is_none() {
+            places.push(m.folder.clone());
+        }
+        let query = imap::related(&ids);
+        let search = async |folder: String| -> Result<Vec<Row>> {
+            let source = Source {
+                account: m.account.clone(),
+                folder,
+            };
+            let mut lease = self.lease(&m.account, Some(&source.folder)).await?;
+            let mut uids = lease.conn.search(&query).await?;
+            uids.truncate(100);
+            let rows = self.rows_by_uid(&mut lease.conn, &source, &uids).await?;
+            lease.done();
+            Ok(rows)
+        };
+        let found = join_all(places.into_iter().map(search)).await;
+        let mut out: Vec<Row> = vec![row];
+        for r in found.into_iter().flatten().flatten() {
+            // Le même message peut exister dans deux dossiers.
+            if !out.iter().any(|o| o.message_id == r.message_id) {
+                out.push(r);
+            }
+        }
+        out.sort_by_key(|r| r.date);
+        Ok(out)
     }
 
     /// Source brute du message (affichage du code source, export `.eml`).
@@ -936,26 +1418,32 @@ impl MailService {
                 .store(&uids, &format!("{sign}FLAGS.SILENT ({name})"))
                 .await?;
             lease.done();
-            let mut folders = lock(&self.folders);
-            if let Some(state) = folders.peek(&Source { account, folder }) {
+            let set = |r: &mut Row| match flag {
+                "seen" => r.seen = on,
+                "flagged" => r.flagged = on,
+                "answered" => r.answered = on,
+                tag => {
+                    r.tags.retain(|t| t != tag);
+                    if on {
+                        r.tags.push(tag.into());
+                    }
+                }
+            };
+            let source = Source { account, folder };
+            if let Some(state) = lock(&self.folders).peek(&source) {
                 state.searches.clear();
-                for u in uids {
-                    let Some(r) = state.rows.get_mut(&u) else {
-                        continue;
-                    };
-                    match flag {
-                        "seen" => r.seen = on,
-                        "flagged" => r.flagged = on,
-                        "answered" => r.answered = on,
-                        tag => {
-                            r.tags.retain(|t| t != tag);
-                            if on {
-                                r.tags.push(tag.into());
-                            }
-                        }
+                for u in &uids {
+                    if let Some(r) = state.rows.get_mut(u) {
+                        set(r);
                     }
                 }
             }
+            let uids: HashSet<u32> = uids.into_iter().collect();
+            self.edit_top(&source, |rows| {
+                rows.iter_mut()
+                    .filter(|r| uids.contains(&r.uid))
+                    .for_each(set);
+            });
         }
         Ok(())
     }
@@ -989,15 +1477,30 @@ impl MailService {
             account: account.into(),
             folder: folder.into(),
         };
+        if let Some(s) = &self.store {
+            for &uid in uids {
+                let m = MsgRef {
+                    account: account.into(),
+                    folder: folder.into(),
+                    uid,
+                };
+                if let Some(id) = self.body_id(&m) {
+                    s.remove(account, "body", &id);
+                }
+            }
+        }
         if let Some(state) = lock(&self.folders).peek(&source) {
             state.remove(uids);
         }
+        let gone: HashSet<u32> = uids.iter().copied().collect();
+        self.edit_top(&source, |rows| rows.retain(|r| !gone.contains(&r.uid)));
         lock(&self.bodies)
             .retain(|k| k.account != account || k.folder != folder || !uids.contains(&k.uid));
     }
 
     /// Déplace vers un dossier du même compte.
-    pub async fn move_messages(&self, messages: &[MsgRef], dest: &str) -> Result<()> {
+    pub async fn move_messages(&self, messages: &[MsgRef], dest: &str) -> Result<Vec<Moved>> {
+        let mut moved = vec![];
         for ((account, folder), uids) in Self::group(messages) {
             if folder == dest {
                 continue;
@@ -1013,15 +1516,131 @@ impl MailService {
                 )));
             }
             let mut lease = self.lease(&account, Some(&folder)).await?;
+            let source = Source {
+                account: account.clone(),
+                folder: folder.clone(),
+            };
+            // Les UID changent à l'arrivée : de quoi retrouver ces messages pour annuler.
+            let ids: Vec<String> = {
+                let mut folders = lock(&self.folders);
+                let state = folders.entry(&source);
+                uids.iter()
+                    .filter_map(|u| state.rows.get(u))
+                    .map(|r| r.message_id.clone())
+                    .filter(|i| !i.is_empty())
+                    .collect()
+            };
+            let first = lease
+                .conn
+                .session
+                .status(dest, "(UIDNEXT)")
+                .await
+                .ok()
+                .and_then(|m| m.uid_next)
+                .unwrap_or(u32::MAX);
+            if dest.eq_ignore_ascii_case("INBOX") {
+                let mut placed = lock(&self.placed);
+                if placed.len() > 10_000 {
+                    placed.clear();
+                }
+                placed.extend(ids.iter().cloned());
+            }
             lease.conn.move_to(&uids, dest).await?;
             lease.done();
             self.dropped(&account, &folder, &uids);
+            moved.push(Moved {
+                account,
+                from: folder,
+                to: dest.into(),
+                first,
+                ids,
+            });
+        }
+        Ok(moved)
+    }
+
+    /// Annule des déplacements. Renvoie le nombre de messages remis à leur place.
+    pub async fn undo_move(&self, moved: &[Moved]) -> Result<usize> {
+        let mut total = 0;
+        for m in moved {
+            let mut left: HashSet<&str> = m.ids.iter().map(String::as_str).collect();
+            let mut uids = vec![];
+            let source = Source {
+                account: m.account.clone(),
+                folder: m.to.clone(),
+            };
+            let mut lease = self.lease(&m.account, Some(&m.to)).await?;
+            lease.conn.select(&m.to).await?;
+            if m.first < u32::MAX {
+                let q = imap::Token::Raw(format!("UID {}:*", m.first));
+                let recent = lease.conn.search(&[q]).await?;
+                for r in self.rows_by_uid(&mut lease.conn, &source, &recent).await? {
+                    if left.remove(r.message_id.as_str()) {
+                        uids.push(r.uid);
+                    }
+                }
+            }
+            // Gmail archive sans créer de nouvel exemplaire : recherche une à une, bornée.
+            for id in left.into_iter().take(100) {
+                let found = lease.conn.search(&[imap::header("MESSAGE-ID", id)]).await?;
+                uids.extend(found.first());
+            }
+            lease.done();
+            let refs: Vec<MsgRef> = uids
+                .into_iter()
+                .map(|uid| MsgRef {
+                    account: m.account.clone(),
+                    folder: m.to.clone(),
+                    uid,
+                })
+                .collect();
+            total += refs.len();
+            self.move_messages(&refs, &m.from).await?;
+        }
+        Ok(total)
+    }
+
+    /// Déplace vers un autre compte : copie d'abord, puis met l'original à la corbeille.
+    pub async fn transfer(&self, messages: &[MsgRef], account: &str, folder: &str) -> Result<()> {
+        for m in messages {
+            if m.account == account {
+                self.move_messages(std::slice::from_ref(m), folder).await?;
+                continue;
+            }
+            let row = self.row(m).await?;
+            let raw = self.raw(m).await?;
+            let mut flags: Vec<&str> = vec![];
+            for (on, name) in [
+                (row.seen, "\\Seen"),
+                (row.flagged, "\\Flagged"),
+                (row.answered, "\\Answered"),
+            ] {
+                if on {
+                    flags.push(name);
+                }
+            }
+            flags.extend(row.tags.iter().filter_map(|t| imap::keyword(t).ok()));
+            let date = imap::internal_date(row.date);
+            let mut lease = self.lease(account, None).await?;
+            let flags = format!("({})", flags.join(" "));
+            tokio::time::timeout(
+                Duration::from_secs(600),
+                lease
+                    .conn
+                    .session
+                    .append(folder, Some(&flags), Some(&date), raw),
+            )
+            .await??;
+            lease.done();
+            self.move_to_role(std::slice::from_ref(m), Role::Trash)
+                .await?;
         }
         Ok(())
     }
 
     /// Déplace vers le dossier spécial de chaque compte (archive, indésirables, corbeille…).
-    pub async fn move_to_role(&self, messages: &[MsgRef], role: Role) -> Result<()> {
+    pub async fn move_to_role(&self, messages: &[MsgRef], role: Role) -> Result<Vec<Moved>> {
+        let mut moved = vec![];
         for ((account, folder), uids) in Self::group(messages) {
             let dest = self.need_role(&account, role).await?;
             let refs: Vec<MsgRef> = uids
@@ -1032,9 +1651,9 @@ impl MailService {
                     uid,
                 })
                 .collect();
-            self.move_messages(&refs, &dest).await?;
+            moved.extend(self.move_messages(&refs, &dest).await?);
         }
-        Ok(())
+        Ok(moved)
     }
 
     /// Suppression définitive. Refusée hors corbeille et indésirables : ailleurs, on passe par
@@ -1099,6 +1718,20 @@ impl MailService {
         let account = self.config.account(&d.account)?;
         let built = compose::build(&account, d, self.files(d, files).await?, true)?;
         compose::send(&account, &self.credential(&account).await?, &built).await?;
+        self.learn(&account.id, d.to.iter().chain(&d.cc).chain(&d.bcc));
+        Ok(self
+            .after_sending(&account, &built, d.replied.as_ref(), d.draft.as_ref())
+            .await)
+    }
+
+    /// Copie dans Envoyés, marque « répondu », efface le brouillon.
+    pub(crate) async fn after_sending(
+        &self,
+        account: &Account,
+        built: &compose::Built,
+        replied: Option<&MsgRef>,
+        draft: Option<&MsgRef>,
+    ) -> Option<String> {
         let mut warning = None;
         // Gmail et Outlook rangent eux-mêmes la copie envoyée.
         let automatic =
@@ -1110,13 +1743,35 @@ impl MailService {
         {
             warning = Some(format!("Message envoyé, mais non copié dans Envoyés : {e}"));
         }
-        if let Some(r) = &d.replied {
+        if let Some(r) = replied {
             let _ = self.mark(std::slice::from_ref(r), "answered", true).await;
         }
-        if let Some(old) = &d.draft {
-            let _ = self.purge(std::slice::from_ref(old)).await;
+        if let Some(old) = draft {
+            self.replace_draft(old).await;
         }
-        Ok(warning)
+        warning
+    }
+
+    /// Efface une version dépassée d'un brouillon, et l'envoi programmé qui la visait.
+    async fn replace_draft(&self, old: &MsgRef) {
+        if self
+            .config
+            .get()
+            .later
+            .iter()
+            .any(|l| l.kind == LaterKind::Send)
+            && let Ok(row) = self.row(old).await
+        {
+            let _ = self.config.update(|c| {
+                c.later.retain(|l| {
+                    l.kind != LaterKind::Send
+                        || l.account != old.account
+                        || l.message_id != row.message_id
+                });
+                Ok(())
+            });
+        }
+        let _ = self.purge(std::slice::from_ref(old)).await;
     }
 
     async fn append(&self, account: &str, role: Role, flags: &str, raw: &[u8]) -> Result<MsgRef> {
@@ -1154,44 +1809,39 @@ impl MailService {
             .append(&account.id, Role::Drafts, "(\\Draft \\Seen)", &built.raw)
             .await?;
         if let Some(old) = &d.draft {
-            let _ = self.purge(std::slice::from_ref(old)).await;
+            self.replace_draft(old).await;
         }
         Ok(saved)
     }
 
     // ---- Règles ------------------------------------------------------------------------
 
-    /// Applique les règles actives et renvoie les messages restés en place.
-    pub async fn apply_rules(&self, rows: Vec<Row>) -> Result<Vec<Row>> {
+    /// Applique les règles actives. Renvoie les messages restés en place et les règles en échec.
+    pub async fn apply_rules(&self, rows: Vec<Row>) -> Result<(Vec<Row>, Vec<String>)> {
         let rules = self.config.get().rules;
-        let mut kept = vec![];
+        let read = rules.iter().any(Rule::needs_body);
+        let (mut kept, mut problems) = (vec![], vec![]);
         for mut row in rows {
-            let at = [MsgRef {
-                account: row.account.clone(),
-                folder: row.folder.clone(),
-                uid: row.uid,
-            }];
+            let body = if read {
+                self.load(&at(&row))
+                    .await
+                    .map(|l| l.plain())
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
             let mut moved = false;
-            for action in rules::evaluate(&rules, &row) {
-                match action {
-                    Action::MarkRead => {
-                        self.mark(&at, "seen", true).await?;
-                        row.seen = true;
-                    }
-                    Action::Flag => self.mark(&at, "flagged", true).await?,
-                    Action::Tag(t) => self.mark(&at, &t, true).await?,
-                    Action::Move(f) => {
-                        moved = f != row.folder;
-                        self.move_messages(&at, &f).await?;
-                    }
-                    Action::Archive | Action::Trash | Action::Junk => {
-                        moved = true;
-                        let role = match action {
-                            Action::Archive => Role::Archive,
-                            Action::Trash => Role::Trash,
-                            _ => Role::Junk,
-                        };
-                        self.move_to_role(&at, role).await?;
+            for action in rules::evaluate(&rules, &row, &body) {
+                match self.act(&action, &mut row).await {
+                    Ok(gone) => moved |= gone,
+                    // Panne de réseau : toute la relève sera refaite.
+                    Err(e) if unreachable(&e) => return Err(e),
+                    // Une règle défectueuse ne doit pas empêcher de recevoir les mails.
+                    Err(e) => {
+                        let text = format!("Une règle n'a pas pu s'appliquer. {e}");
+                        if !problems.contains(&text) {
+                            problems.push(text);
+                        }
                     }
                 }
             }
@@ -1199,17 +1849,119 @@ impl MailService {
                 kept.push(row);
             }
         }
-        Ok(kept)
+        Ok((kept, problems))
     }
 
-    /// Nouveaux messages de la boîte de réception au-dessus de `after`, règles appliquées.
-    pub async fn arrivals(&self, account: &str, after: u32) -> Result<(u32, Vec<Row>)> {
-        let source = Source {
-            account: account.into(),
-            folder: "INBOX".into(),
+    /// Exécute une action ; vrai si le message a quitté le dossier.
+    async fn act(&self, action: &Action, row: &mut Row) -> Result<bool> {
+        let m = [at(row)];
+        let role = match action {
+            Action::MarkRead => {
+                self.mark(&m, "seen", true).await?;
+                row.seen = true;
+                return Ok(false);
+            }
+            Action::Flag => {
+                self.mark(&m, "flagged", true).await?;
+                return Ok(false);
+            }
+            Action::Tag(t) => {
+                self.mark(&m, t, true).await?;
+                return Ok(false);
+            }
+            Action::Forward(to) => {
+                self.auto_forward(row, to).await?;
+                return Ok(false);
+            }
+            Action::Move(f) => {
+                self.move_messages(&m, f).await?;
+                return Ok(*f != row.folder);
+            }
+            Action::Archive => Role::Archive,
+            Action::Trash => Role::Trash,
+            Action::Junk => Role::Junk,
         };
-        let mut lease = self.lease(account, Some("INBOX")).await?;
-        lease.conn.select("INBOX").await?;
+        self.move_to_role(&m, role).await?;
+        Ok(true)
+    }
+
+    async fn auto_forward(&self, row: &Row, to: &str) -> Result<()> {
+        let same = |a: &str| a.trim().eq_ignore_ascii_case(&row.from.email);
+        // Nos propres messages et ceux du destinataire ne repartent pas : sinon, boucle sans fin.
+        if same(to) || self.config.get().accounts.iter().any(|a| same(&a.email)) {
+            return Ok(());
+        }
+        let m = at(row);
+        let view = self.message(&m, true).await?;
+        let esc = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
+        let body = view
+            .html
+            .unwrap_or_else(|| format!("<p>{}</p>", esc(&view.text).replace('\n', "<br>")));
+        let d = Draft {
+            account: row.account.clone(),
+            to: vec![Person {
+                name: String::new(),
+                email: to.trim().into(),
+            }],
+            subject: format!("Tr: {}", row.subject),
+            html: format!(
+                "<p>Transféré automatiquement. De : {} &lt;{}&gt;</p>{body}",
+                esc(&row.from.name),
+                esc(&row.from.email)
+            ),
+            forwarded: view
+                .attachments
+                .into_iter()
+                .filter(|a| !a.inline)
+                .map(|a| compose::Forwarded {
+                    message: m.clone(),
+                    part: a.part,
+                    name: a.name,
+                    mime: a.mime,
+                })
+                .collect(),
+            ..Draft::default()
+        };
+        self.send(&d, vec![]).await.map(drop)
+    }
+
+    /// Parmi les derniers mails reçus, ceux que la règle attraperait. Ne modifie rien.
+    pub async fn try_rule(&self, rule: &Rule) -> Result<Vec<Row>> {
+        rule.validate()?;
+        let accounts = self.config.get().accounts;
+        let sources = accounts
+            .into_iter()
+            .filter(|a| a.enabled && rule.account.as_ref().is_none_or(|r| *r == a.id))
+            .map(|a| Source {
+                account: a.id,
+                folder: "INBOX".into(),
+            })
+            .collect();
+        let rule = Rule {
+            enabled: true,
+            ..rule.clone()
+        };
+        // Lire le texte coûte un téléchargement par mail : essai plus court.
+        let limit = if rule.needs_body() { 40 } else { 200 };
+        let page = self.list(sources, None, Query::default(), limit).await?;
+        let mut out = vec![];
+        for row in page.rows {
+            let body = if rule.needs_body() {
+                self.load(&at(&row)).await?.plain()
+            } else {
+                String::new()
+            };
+            if rule.matches(&row, &body) {
+                out.push(row);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Nouveaux messages au-dessus de `after`. Les règles ne trient que la réception.
+    pub async fn arrivals(&self, source: &Source, after: u32) -> Result<Arrivals> {
+        let mut lease = self.lease(&source.account, Some(&source.folder)).await?;
+        lease.conn.select(&source.folder).await?;
         let q = imap::Token::Raw(format!("UID {}:*", after.saturating_add(1)));
         // « n:* » renvoie toujours au moins le dernier message, même plus ancien.
         let uids: Vec<u32> = lease
@@ -1220,11 +1972,24 @@ impl MailService {
             .filter(|u| *u > after)
             .take(200)
             .collect();
-        let rows = imap::rows(&lease.conn.fetch(&uids, mime::ROW_QUERY).await?, &source);
+        let rows = imap::rows(&lease.conn.fetch(&uids, mime::ROW_QUERY).await?, source);
         lease.done();
         let top = uids.first().copied().unwrap_or(after);
-        let rows = self.remember(&source, rows);
-        Ok((top, self.apply_rules(rows).await?))
+        let mut rows = self.remember(source, rows);
+        {
+            let mut placed = lock(&self.placed);
+            rows.retain(|r| !placed.remove(&r.message_id));
+        }
+        let (rows, problems) = if source.folder.eq_ignore_ascii_case("INBOX") {
+            self.apply_rules(rows).await?
+        } else {
+            (rows, vec![])
+        };
+        Ok(Arrivals {
+            top,
+            rows,
+            problems,
+        })
     }
 
     // ---- Export ------------------------------------------------------------------------
@@ -1258,6 +2023,8 @@ impl MailService {
 
     pub fn export(&self, password: &str) -> Result<Vec<u8>> {
         let mut config = self.config.get();
+        // Deux appareils enverraient le même message programmé.
+        config.later.clear();
         let mut secrets = BTreeMap::new();
         for a in &mut config.accounts {
             if a.auth == AuthKind::Password {
@@ -1282,6 +2049,7 @@ impl MailService {
             accounts,
             mut settings,
             rules,
+            later: _,
         } = bundle.config;
         // L'accès d'une IA se redonne explicitement sur chaque PC.
         settings.mcp = McpSettings::default();
@@ -1327,6 +2095,30 @@ impl MailService {
         for live in lock(&self.live).values() {
             live.pool.clear();
         }
+    }
+}
+
+/// Fusionne des listes par date sans changer l'ordre de chacune. Renvoie aussi le nombre de
+/// lignes prises dans chaque liste.
+fn merge(lists: Vec<&[Row]>, limit: usize) -> (Vec<Row>, Vec<usize>) {
+    let mut heads = vec![0usize; lists.len()];
+    let mut rows = Vec::with_capacity(limit);
+    while rows.len() < limit {
+        let best = (0..lists.len())
+            .filter_map(|i| lists[i].get(heads[i]).map(|r| (r.date, i)))
+            .max_by_key(|(d, _)| *d);
+        let Some((_, i)) = best else { break };
+        rows.push(lists[i][heads[i]].clone());
+        heads[i] += 1;
+    }
+    (rows, heads)
+}
+
+pub(crate) fn at(r: &Row) -> MsgRef {
+    MsgRef {
+        account: r.account.clone(),
+        folder: r.folder.clone(),
+        uid: r.uid,
     }
 }
 

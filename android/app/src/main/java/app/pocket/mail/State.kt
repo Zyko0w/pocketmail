@@ -147,7 +147,14 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         }
     }
 
-    private fun query() = query(search, if (view == View.Role("flagged")) "flagged" else filter)
+    private fun query() = query(search, if (view == View.Role("flagged")) "flagged" else filter, config.settings.tags)
+
+    /** Une recherche couvre tout le compte ; sur Gmail, « Tous les messages » suffit. */
+    private fun everywhere() = config.accounts.filter { it.enabled && (view as? View.Path)?.account in setOf(null, it.id) }.flatMap { a ->
+        val all = folders[a.id].orEmpty()
+        (all.filter { it.role == "all" }.ifEmpty { all.filter { it.selectable && it.role !in setOf("trash", "junk", "drafts", "flagged") }.sortedBy { it.role == null }.take(40) })
+            .map { Source(a.id, it.path) }
+    }.ifEmpty { config.accounts.filter { it.enabled }.map { Source(it.id, "INBOX") } }
 
     fun refresh() {
         listing?.cancel()
@@ -155,8 +162,13 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         listError = ""
         listing = scope.launch {
             try {
-                val from = sources()
                 val q = query()
+                val from = if (search.isBlank()) sources() else everywhere()
+                // Affichage immédiat de ce qui est déjà connu, puis mise à jour par le serveur.
+                if (rows.isEmpty() && q == Query()) {
+                    val known = runCatching { api.ask<kotlin.collections.List<Row>?>("cached") { arg("sources", from) } }.getOrNull()
+                    if (!known.isNullOrEmpty()) rows = known.take(PAGE)
+                }
                 val page: Page = api.ask("list") { arg("sources", from); arg("query", q); arg("limit", PAGE) }
                 rows = page.rows
                 next = page.next
@@ -203,6 +215,7 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
     }
 
     fun onEvent(e: Event) {
+        if (e.type == "problem") { say(Notice(e.message.orEmpty(), bad = true)); return }
         if (e.type == "status") { if (e.online) offline.remove(e.account) else offline[e.account] = e; return }
         soon(e.account) { loadFolders(e.account) }
         // Une liste déjà déroulée ou une sélection en cours n'est pas bousculée.
@@ -211,7 +224,7 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
 
     // ---- Actions ----
 
-    fun mark(list: kotlin.collections.List<Row>, flag: String, on: Boolean) {
+    fun mark(list: kotlin.collections.List<Row>, flag: String, on: Boolean, quiet: Boolean = false) {
         val refs = list.mapTo(LinkedHashSet()) { it.ref }
         val before = rows
         fun change(r: Row) = when {
@@ -224,28 +237,64 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         stack.replaceAll { if (it is Screen.Read) Screen.Read(change(it.row)) else it }
         picked.clear()
         run(onError = { rows = before }) {
-            api.raw("mark") { arg("messages", refs.toList()); arg("flag", flag); arg("on", on) }
+            try { api.raw("mark") { arg("messages", refs.toList()); arg("flag", flag); arg("on", on) } }
+            // Hors ligne, relire un mail gardé ne doit pas afficher d'erreur.
+            catch (e: MailException) { if (!quiet) throw e; rows = before; return@run }
             list.map { it.account }.distinct().forEach { a -> soon(a) { loadFolders(a) } }
         }
     }
 
-    private fun leave(list: kotlin.collections.List<Row>, done: String, act: suspend (kotlin.collections.List<MsgRef>) -> Unit) {
+    private fun leave(list: kotlin.collections.List<Row>, done: String, plural: String = done + "s", act: suspend (kotlin.collections.List<MsgRef>) -> kotlin.collections.List<Moved>) {
         val refs = list.mapTo(LinkedHashSet()) { it.ref }
         if (refs.isEmpty()) return
         rows = rows.filter { it.ref !in refs }
         picked.clear()
         if ((stack.last() as? Screen.Read)?.row?.ref in refs) back()
         run(onError = ::refresh) {
-            act(refs.toList())
-            say(Notice(if (refs.size > 1) "${refs.size} messages ${done}s" else "Message $done"))
+            val moved = act(refs.toList())
+            val text = if (refs.size > 1) "${refs.size} messages $plural" else "Message $done"
+            if (moved.any { it.ids.isNotEmpty() }) say(Notice(text, action = "Annuler") { undo(moved) }, 7000) else say(Notice(text))
             list.map { it.account }.distinct().forEach { a -> soon(a) { loadFolders(a) } }
         }
         if (rows.size < 15) more()
     }
 
+    private fun undo(moved: kotlin.collections.List<Moved>) = run(onError = ::refresh) {
+        val n: Int = api.ask("undo_move") { arg("moved", moved) }
+        say(Notice(if (n > 1) "$n messages remis à leur place" else if (n == 1) "Message remis à sa place" else "Rien à remettre", bad = n == 0))
+        refresh()
+    }
+
+    /** Met de côté ; le mail revient en réception à la date choisie. */
+    fun snooze(list: kotlin.collections.List<Row>, at: Long) = leave(list, "mis de côté", "mis de côté") { m ->
+        api.raw("snooze") { arg("messages", m); arg("at", at) }
+        config = config.copy(later = api.ask<Config>("bootstrap").later)
+        emptyList()
+    }
+
+    fun cancelLater(l: Later) = run {
+        api.raw("cancel_later") { arg("id", l.id) }
+        config = config.copy(later = config.later - l)
+        say(Notice(if (l.kind == "send") "Envoi annulé, le message reste en brouillon" else "Message remis en réception"))
+        refresh()
+    }
+
+    /** Rappels et envois arrivés à échéance pendant que l'application est ouverte. */
+    suspend fun due() {
+        if (config.later.isEmpty()) return
+        val done: kotlin.collections.List<Due> = api.ask<kotlin.collections.List<Due>?>("run_due").orEmpty()
+        if (done.isEmpty()) return
+        config = config.copy(later = api.ask<Config>("bootstrap").later)
+        for (d in done) say(Notice((d.error?.let { "Échec : $it " } ?: if (d.item.kind == "send") "Envoyé : " else "Rappel : ") + d.item.title, bad = d.error != null), 7000)
+        refresh()
+    }
+
+    fun tag(id: String) = config.settings.tags.find { it.id == id } ?: Tag(id, id, "#808080")
+
     fun toRole(list: kotlin.collections.List<Row>, role: String) {
         val done = mapOf("archive" to "archivé", "junk" to "signalé", "inbox" to "remis en réception", "trash" to "supprimé")
-        leave(list, done.getValue(role)) { m -> api.raw("move_to_role") { arg("messages", m); arg("role", role) } }
+        val name = done.getValue(role)
+        leave(list, name, if (role == "inbox") name else name + "s") { m -> api.ask<kotlin.collections.List<Moved>?>("move_to_role") { arg("messages", m); arg("role", role) }.orEmpty() }
     }
 
     private fun isTrash(r: Row) = folders[r.account]?.find { it.path == r.folder }?.role == "trash"
@@ -254,11 +303,11 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         val gone = list.filter(::isTrash)
         if (gone.isEmpty()) return toRole(list, "trash")
         ask = Ask("Effacer définitivement ?", "Cette action ne peut pas être annulée.", "Effacer", danger = true) {
-            leave(gone, "effacé") { m -> api.raw("purge") { arg("messages", m) } }
+            leave(gone, "effacé") { m -> api.raw("purge") { arg("messages", m) }; emptyList() }
         }
     }
 
-    fun moveTo(list: kotlin.collections.List<Row>, folder: Folder) = leave(list, "déplacé") { m -> api.raw("move") { arg("messages", m); arg("folder", folder.path) } }
+    fun moveTo(list: kotlin.collections.List<Row>, folder: Folder) = leave(list, "déplacé") { m -> api.ask<kotlin.collections.List<Moved>?>("move") { arg("messages", m); arg("folder", folder.path) }.orEmpty() }
 
     fun readAll(v: View, name: String) {
         ask = Ask("Tout marquer comme lu ?", "Tous les messages de « $name », même ceux qui ne sont pas affichés.", "Marquer comme lus") {
@@ -344,7 +393,10 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
                 api.raw("release_files") { arg("ids", w.files.map { it.id }) }
                 say(Notice(warning ?: "Message envoyé", bad = warning != null))
             } catch (e: MailException) {
-                say(Notice("Non envoyé. ${e.message}", bad = true, action = "Rouvrir") { open(w) }, 60_000)
+                // Copie dans les brouillons : Android peut fermer l'application avant qu'on y revienne.
+                val kept = runCatching { api.ask<MsgRef>("save_draft") { arg("draft", w.draft.copy(html = paragraphs(w.body) + w.quote)); arg("files", w.files.map { it.id }) } }.getOrNull()
+                val again = if (kept == null) w else w.copy(draft = w.draft.copy(draft = kept))
+                say(Notice("Non envoyé. ${e.message}${if (kept == null) "" else " Une copie est dans vos brouillons."}", bad = true, action = "Rouvrir") { open(again) }, 60_000)
             }
         }
         job = scope.launch { delay(secs * 1000L); go() }

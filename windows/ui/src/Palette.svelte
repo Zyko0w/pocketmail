@@ -13,8 +13,10 @@
     const rows = store.targets
     const folders = store.accounts.flatMap((a) => (store.folders.get(a.id) ?? []).filter((f) => f.selectable).map((f) => ({ a, f })))
     if (mode === 'move') {
-      return folders.filter(({ a, f }) => a.id === rows[0]?.account && f.path !== rows[0].folder)
-        .map(({ a, f }) => ({ name: folderName(f), hint: f.role ? a.email : f.segments.join(' / '), icon: 'folder', run: () => store.moveTo(rows, a.id, f.path) }))
+      const here = rows[0]?.account
+      return folders.filter(({ a, f }) => a.id !== here || f.path !== rows[0]?.folder)
+        .sort((x, y) => Number(x.a.id !== here) - Number(y.a.id !== here))
+        .map(({ a, f }) => ({ name: folderName(f), hint: a.id !== here || f.role ? `${a.email}${a.id !== here ? ' (autre compte)' : ''}` : f.segments.join(' / '), icon: 'folder' as const, run: () => store.moveTo(rows, a.id, f.path) }))
     }
     const settings = (tab: string) => () => { store.settingsTab = tab; store.screen = 'settings' }
     return [
@@ -23,11 +25,15 @@
       { name: 'Tout sélectionner', hint: 'Ctrl A', icon: 'selectAll', run: () => store.selectAll() },
       ...(rows.length ? [
         { name: 'Archiver', hint: 'E', icon: 'archive' as const, run: () => store.toRole(rows, 'archive') },
+        { name: 'Me le rappeler plus tard…', hint: 'H', icon: 'clock' as const, run: () => store.snooze(rows) },
         { name: 'Déplacer vers…', hint: 'M', icon: 'folderMove' as const, run: () => { store.palette = 'move' } },
         { name: 'Supprimer', hint: 'Suppr', icon: 'trash' as const, run: () => store.trash(rows) }
       ] : []),
       ...(['inbox', 'flagged', 'drafts', 'sent', 'archive', 'junk', 'trash'] as const).map((role) => ({ name: ROLE_NAMES[role], hint: 'Toutes les boîtes', icon: 'tray' as const, run: () => store.go({ kind: 'role', role }) })),
       ...folders.map(({ a, f }) => ({ name: folderName(f), hint: a.label || a.email, icon: 'folder' as const, run: () => store.go({ kind: 'folder', account: a.id, path: f.path }) })),
+      { name: 'Ménage', hint: 'Expéditeurs envahissants', icon: 'broom', run: () => { store.screen = 'cleanup' } },
+      { name: 'En attente', hint: 'Rappels et envois programmés', icon: 'clock', run: () => { store.screen = 'later' } },
+      { name: 'Étiquettes et modèles', hint: 'Réglages', icon: 'tag', run: settings('tags') },
       { name: 'Ajouter un compte', hint: '', icon: 'plus', run: () => { store.adding = true } },
       { name: 'Règles de tri', hint: 'Réglages', icon: 'funnel', run: settings('rules') },
       { name: 'Connecter une IA', hint: 'Réglages', icon: 'robot', run: settings('ai') },

@@ -16,6 +16,11 @@
   const ORDER: (Role | null)[] = ['inbox', 'flagged', 'drafts', 'sent', 'archive', 'all', 'junk', 'trash', null]
 
   const closed = new SvelteSet<string>()
+  const favorites = $derived((store.settings?.favorites ?? []).flatMap((s) => {
+    const a = store.account(s.account)
+    const f = store.folders.get(s.account)?.find((x) => x.path === s.folder)
+    return a && f ? [{ a, f }] : []
+  }))
   let over = $state('')
 
   const sorted = (a: Account): Folder[] => (store.folders.get(a.id) ?? []).toSorted((x, y) =>
@@ -45,6 +50,9 @@
     const items: Menu['items'] = []
     if (store.unreadIn(v) && !['flagged', 'drafts', 'sent'].includes(role ?? '')) items.push({ name: 'Tout marquer comme lu', icon: 'checks', run: () => store.readAll(v, name) })
     if (v.kind === 'folder' && f) {
+      const s = { account: v.account, folder: f.path }
+      items.push({ name: store.pinned(s) ? 'Retirer des favoris' : 'Ajouter aux favoris', icon: store.pinned(s) ? 'starFill' : 'star', run: () => store.toggleSource('favorites', s) })
+      if (role !== 'inbox') items.push({ name: store.isWatched(s) ? 'Ne plus me prévenir' : 'Me prévenir des nouveaux mails', icon: 'bell', run: () => store.toggleSource('watched', s) })
       const id = v.account
       // Le dossier affiché change de nom ou disparaît : retour à la boîte de réception.
       const changed = async (): Promise<void> => {
@@ -77,6 +85,18 @@
   </div>
 
   <nav aria-label="Dossiers">
+    {#if favorites.length}
+      <div class="group eyebrow">Favoris</div>
+      {#each favorites as { a, f } (a.id + f.path)}
+        <button type="button" class={['item', over === `*${a.id}${f.path}` && 'over']} title="{f.segments.join(' / ')} · {a.email}" aria-current={isFolder(a.id, f.path) ? 'page' : undefined}
+          onclick={() => go({ kind: 'folder', account: a.id, path: f.path })} oncontextmenu={(e) => menu(e, { kind: 'folder', account: a.id, path: f.path }, folderName(f), f)}
+          ondragover={(e) => { if (e.dataTransfer?.types.includes('application/x-pocketmail')) { e.preventDefault(); over = `*${a.id}${f.path}` } }}
+          ondragleave={() => { over = '' }} ondrop={(e) => dropped(e, a.id, f.path)}>
+          <span class="swatch" style:background={a.color}></span> <span class="truncate">{folderName(f)}</span>
+          {#if f.unread}<span class="count">{f.unread}</span>{/if}
+        </button>
+      {/each}
+    {/if}
     <div class="group eyebrow">Toutes les boîtes</div>
     {#each ROLES as { role, icon } (role)}
       {const n = $derived(role === 'inbox' || role === 'junk' ? total(role) : 0)}
@@ -85,6 +105,9 @@
         {#if n}<span class="count">{n}</span>{/if}
       </button>
     {/each}
+    {#if store.later.length}
+      <button type="button" class="item" aria-current={store.screen === 'later' ? 'page' : undefined} onclick={() => { store.screen = 'later' }}><Icon name="clock" /> <span>En attente</span> <span class="count">{store.later.length}</span></button>
+    {/if}
 
     {#each store.accounts as a (a.id)}
       {const s = $derived(store.status.get(a.id))}
@@ -119,6 +142,7 @@
   </nav>
 
   <div class="foot">
+    <button type="button" class="item" aria-current={store.screen === 'cleanup' ? 'page' : undefined} onclick={() => { store.screen = 'cleanup' }}><Icon name="broom" /> <span>Ménage</span></button>
     <button type="button" class="item" onclick={() => { store.palette = 'command' }}><Icon name="search" /> <span>Aller à…</span> <kbd>Ctrl K</kbd></button>
     <button type="button" class="item" aria-current={store.screen === 'settings' ? 'page' : undefined} onclick={() => { store.screen = 'settings' }}><Icon name="gear" /> <span>Réglages</span></button>
   </div>

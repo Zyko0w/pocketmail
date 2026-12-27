@@ -552,6 +552,56 @@ pub fn criteria(q: &Query, gmail: bool) -> Result<Vec<Token>> {
     Ok(out)
 }
 
+pub fn header(name: &str, value: &str) -> Token {
+    let v = match string(value) {
+        Token::Raw(s) => s,
+        // Un identifiant de message est en ASCII ; sinon, on cherche ce qui l'est.
+        Token::Literal(s) => format!(
+            "\"{}\"",
+            s.replace(['"', '\\'], "")
+                .replace(|c: char| !c.is_ascii(), "")
+        ),
+    };
+    Token::Raw(format!("HEADER {name} {v}"))
+}
+
+/// Messages qui sont l'un de ceux-ci, ou qui y répondent.
+pub fn related(ids: &[String]) -> Vec<Token> {
+    let mut keys: Vec<String> = vec![];
+    for id in ids {
+        for name in ["MESSAGE-ID", "REFERENCES"] {
+            if let Token::Raw(s) = header(name, id) {
+                keys.push(s);
+            }
+        }
+    }
+    // OR est binaire : « OR a OR b c ».
+    let last = keys.len().saturating_sub(1);
+    let text: Vec<String> = keys
+        .into_iter()
+        .enumerate()
+        .map(|(i, k)| if i < last { format!("OR {k}") } else { k })
+        .collect();
+    vec![Token::Raw(text.join(" "))]
+}
+
+/// Date d'arrivée au format IMAP, guillemets compris.
+pub fn internal_date(secs: i64) -> String {
+    const M: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let d = mail_parser::DateTime::from_timestamp(secs.max(0));
+    format!(
+        "\"{:02}-{}-{} {:02}:{:02}:{:02} +0000\"",
+        d.day,
+        M[usize::from(d.month.clamp(1, 12)) - 1],
+        d.year,
+        d.hour,
+        d.minute,
+        d.second
+    )
+}
+
 /// Valide un mot-clé IMAP (il est inséré tel quel dans la commande).
 pub fn keyword(tag: &str) -> Result<&str> {
     let ok = !tag.is_empty()
@@ -711,6 +761,17 @@ mod tests {
     fn keyword_injection_is_refused() {
         assert!(keyword("a) \\Deleted").is_err());
         assert!(keyword("$label1").is_ok());
+    }
+
+    #[test]
+    fn conversation_search_nests_or() {
+        assert_eq!(
+            related(&["a@x".into()]),
+            [Token::Raw(
+                r#"OR HEADER MESSAGE-ID "a@x" HEADER REFERENCES "a@x""#.into()
+            )]
+        );
+        assert_eq!(internal_date(0), "\"01-Jan-1970 00:00:00 +0000\"");
     }
 
     #[test]

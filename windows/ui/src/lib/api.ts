@@ -14,15 +14,27 @@ export interface Settings {
   threads: boolean, remoteImages: boolean, trustedSenders: string[], markReadSecs: number, undoSendSecs: number
   notifications: boolean, closeToTray: boolean, googleClientId: string, microsoftClientId: string
   mcp: { enabled: boolean, organize: boolean, send: 'off' | 'drafts' | 'send', hiddenAccounts: string[] }
+  tags: Tag[], templates: Template[], favorites: Source[], watched: Source[]
+  keepDays: number, keepMb: number, cleanLinks: boolean, sidebarWidth: number, listWidth: number
 }
-export type RuleOp = 'contains' | 'not_contains' | 'is' | 'starts_with' | 'ends_with' | 'regex'
-export type RuleAction = { type: 'move' | 'tag', value: string } | { type: 'mark_read' | 'flag' | 'archive' | 'trash' | 'junk' }
+export interface Tag { id: string, name: string, color: string }
+export interface Template { id: string, name: string, subject: string, html: string }
+export interface Later { id: string, kind: 'snooze' | 'send', account: string, folder: string, messageId: string, at: number, title: string }
+export interface Due { item: Later, row: Row | null, error: string | null }
+export interface Moved { account: string, from: string, to: string, first: number, ids: string[] }
+export interface Sender { from: Person, count: number, unread: number, size: number, last: number, isList: boolean, sample: MsgRef, messages: MsgRef[] }
+export type Unsubscribed = { type: 'done' } | { type: 'open', url: string }
+export type Pending = { type: 'compose' } | { type: 'mailto', url: string } | { type: 'open', message: MsgRef } | { type: 'failed', draft: Draft, files: Picked[], message: string }
+export type RuleField = 'from' | 'to' | 'cc' | 'subject' | 'body' | 'size' | 'attachment' | 'list'
+export type RuleOp = 'contains' | 'not_contains' | 'is' | 'starts_with' | 'ends_with' | 'regex' | 'above' | 'below'
+export type RuleAction = { type: 'move' | 'tag' | 'forward', value: string } | { type: 'mark_read' | 'flag' | 'archive' | 'trash' | 'junk' }
 export interface Rule {
   id: string, name: string, enabled: boolean, account: string | null, all: boolean
-  conditions: { field: 'from' | 'to' | 'subject', op: RuleOp, value: string }[]
+  conditions: { field: RuleField, op: RuleOp, value: string }[]
   actions: RuleAction[]
+  stop: boolean
 }
-export interface Bootstrap { accounts: Account[], settings: Settings, rules: Rule[], version: string, executable: string, autostart: boolean }
+export interface Bootstrap { accounts: Account[], settings: Settings, rules: Rule[], later: Later[], version: string, executable: string, autostart: boolean }
 export interface Folder { path: string, segments: string[], delimiter: string, role: Role | null, selectable: boolean, unread: number, total: number }
 export interface Person { name: string, email: string }
 export interface MsgRef { account: string, folder: string, uid: number }
@@ -34,7 +46,8 @@ export interface Row extends MsgRef {
 export interface Attachment { part: string, name: string, mime: string, size: number, inline: boolean }
 export interface MessageView extends Row {
   replyTo: Person[], html: string | null, text: string, attachments: Attachment[], blockedImages: number
-  unsubscribe: { url: string | null, mailto: string | null } | null, dmarc: string | null
+  unsubscribe: { url: string | null, mailto: string | null, oneClick: boolean } | null, dmarc: string | null
+  bcc: Person[], lookalike: string | null
 }
 export interface Query {
   text?: string, from?: string, to?: string, subject?: string, body?: string, since?: string, before?: string
@@ -55,6 +68,7 @@ export interface Failure { code: string, message: string }
 export type MailEvent =
   | { type: 'arrived', account: string, rows: Row[] }
   | { type: 'changed', account: string }
+  | { type: 'problem', account: string, message: string }
   | { type: 'status', account: string, online: boolean, code: string | null, message: string | null }
 
 export const errorText = (e: unknown): string =>
@@ -75,7 +89,8 @@ export const api = {
   setSettings: (settings: Settings) => invoke('set_settings', { settings }),
   setGoogleSecret: (secret: string) => invoke('set_google_secret', { secret }),
   setRules: (rules: Rule[]) => invoke('set_rules', { rules }),
-  runRules: (sources: Source[]) => invoke<number>('run_rules', { sources }),
+  runRules: (sources: Source[]) => invoke<{ moved: number, problems: string[] }>('run_rules', { sources }),
+  tryRule: (rule: Rule) => invoke<Row[]>('try_rule', { rule }),
   folders: (account: string, fresh: boolean) => invoke<Folder[]>('folders', { account, fresh }),
   createFolder: (account: string, parent: string | null, name: string) => invoke<string>('create_folder', { account, parent, name }),
   renameFolder: (account: string, path: string, name: string) => invoke('rename_folder', { account, path, name }),
@@ -85,8 +100,26 @@ export const api = {
   source: (message: MsgRef) => invoke<string>('source', { message }),
   mark: (messages: MsgRef[], flag: string, on: boolean) => invoke('mark', { messages, flag, on }),
   readAll: (sources: Source[]) => invoke<number>('read_all', { sources }),
-  moveMessages: (messages: MsgRef[], folder: string) => invoke('move_messages', { messages, folder }),
-  moveToRole: (messages: MsgRef[], role: Role) => invoke('move_to_role', { messages, role }),
+  moveMessages: (messages: MsgRef[], folder: string) => invoke<Moved[]>('move_messages', { messages, folder }),
+  moveToRole: (messages: MsgRef[], role: Role) => invoke<Moved[]>('move_to_role', { messages, role }),
+  undoMove: (moved: Moved[]) => invoke<number>('undo_move', { moved }),
+  transfer: (messages: MsgRef[], account: string, folder: string) => invoke('transfer', { messages, account, folder }),
+  cached: (sources: Source[]) => invoke<Row[]>('cached', { sources }),
+  conversation: (message: MsgRef) => invoke<Row[]>('conversation', { message }),
+  row: (message: MsgRef) => invoke<Row>('row', { message }),
+  senders: (sources: Source[]) => invoke<Sender[]>('senders', { sources }),
+  unsubscribe: (message: MsgRef) => invoke<Unsubscribed>('unsubscribe', { message }),
+  later: () => invoke<Later[]>('later'),
+  snooze: (messages: MsgRef[], at: number) => invoke('snooze', { messages, at }),
+  schedule: (draft: Draft, attachments: string[], at: number) => invoke<Later>('schedule', { draft, attachments, at }),
+  cancelLater: (id: string) => invoke('cancel_later', { id }),
+  takePending: () => invoke<Pending[]>('take_pending'),
+  defaultApps: () => invoke('default_apps'),
+  storeUsage: () => invoke<number>('store_usage'),
+  clearStore: () => invoke('clear_store'),
+  preview: (message: MsgRef, part: string) => invoke<ArrayBuffer>('preview', { message, part }),
+  openAttachment: (message: MsgRef, part: string, name: string) => invoke('open_attachment', { message, part, name }),
+  saveAll: (message: MsgRef) => invoke<number>('save_all', { message }),
   purge: (messages: MsgRef[]) => invoke('purge', { messages }),
   empty: (account: string, role: Role) => invoke<number>('empty', { account, role }),
   cleanHtml: (html: string) => invoke<string>('clean_html', { html }),

@@ -435,7 +435,7 @@ impl Mcp {
                 match role {
                     Some(r) => self.service.move_to_role(&m, r).await?,
                     None => self.service.move_messages(&m, &p.destination).await?,
-                }
+                };
                 Ok(json!({ "moved": m.len() }))
             }
             .await,

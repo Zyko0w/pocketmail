@@ -12,25 +12,147 @@ use std::{
 };
 
 use pocketmail_core::{
-    model::Row,
-    watch::{Event, watch},
+    compose::Draft,
+    model::{LaterKind, MsgRef},
+    watch::{Event, watch, watch_folder},
 };
+use serde::Serialize;
 use tauri::{
     AppHandle, Emitter, Manager, RunEvent, WebviewWindowBuilder, Window, WindowEvent,
     async_runtime::JoinHandle,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
-use tauri_plugin_notification::NotificationExt;
 
-use crate::{commands::Service, outbox::Outbox};
+use crate::{commands::Service, files::Picked, notify, outbox::Outbox};
+
+/// Ce que la page doit faire dès qu'elle est prête : la fenêtre peut ne pas exister encore.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase", tag = "type")]
+pub enum Pending {
+    Compose,
+    Mailto {
+        url: String,
+    },
+    Open {
+        message: MsgRef,
+    },
+    /// Un envoi a échoué sans fenêtre pour le dire.
+    Failed {
+        draft: Box<Draft>,
+        files: Vec<Picked>,
+        message: String,
+    },
+}
 
 #[derive(Default)]
 pub struct Desktop {
-    watchers: Mutex<HashMap<String, JoinHandle<()>>>,
+    watchers: Mutex<HashMap<String, Vec<JoinHandle<()>>>>,
     /// Une rédaction est ouverte : la fenêtre se cache au lieu d'être détruite.
     pub busy: AtomicBool,
     quitting: AtomicBool,
+    pending: Mutex<Vec<Pending>>,
+}
+
+/// Confie une tâche à la page, maintenant ou à son ouverture.
+pub fn later(app: &AppHandle, p: Pending) {
+    let desktop = app.state::<Desktop>();
+    desktop
+        .pending
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(p);
+    let _ = app.emit("pending", ());
+}
+
+pub fn take_pending(app: &AppHandle) -> Vec<Pending> {
+    let desktop = app.state::<Desktop>();
+    let mut list = desktop.pending.lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *list)
+}
+
+/// Lien « mailto: » reçu de Windows.
+pub fn arguments(app: &AppHandle, args: &[String]) {
+    for url in args.iter().skip(1) {
+        if url.to_ascii_lowercase().starts_with("mailto:") && url.len() < 8_000 {
+            later(app, Pending::Mailto { url: url.clone() });
+        }
+    }
+}
+
+/// Rappels et envois programmés toutes les 30 secondes, ménage toutes les heures.
+pub fn clock(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mail = app.state::<Service>().inner().clone();
+        let mut tick = 0u32;
+        loop {
+            tick = (tick + 1) % 120;
+            if tick == 0 {
+                mail.tidy();
+            }
+            let done = mail.run_due().await;
+            for d in &done {
+                let title = if d.item.title.is_empty() {
+                    "(sans objet)"
+                } else {
+                    &d.item.title
+                };
+                match (&d.error, d.item.kind) {
+                    (Some(e), LaterKind::Send) => notify::show(
+                        &app,
+                        "Envoi programmé impossible",
+                        &format!("{title}. {e} Le message reste dans vos brouillons."),
+                        None,
+                    ),
+                    (Some(e), LaterKind::Snooze) => {
+                        notify::show(&app, "Rappel impossible", &format!("{title}. {e}"), None)
+                    }
+                    (None, LaterKind::Snooze) => {
+                        notify::show(&app, "Rappel", title, d.row.as_ref().map(notify::reference))
+                    }
+                    (None, LaterKind::Send) => {}
+                }
+            }
+            if !done.is_empty() {
+                let _ = app.emit("later", done);
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+    });
+}
+
+/// Pastille « non lus » sur l'icône près de l'horloge et dans la barre des tâches.
+pub fn badge(app: &AppHandle, on: bool) {
+    let Some(icon) = app.default_window_icon() else {
+        return;
+    };
+    let (w, h) = (icon.width(), icon.height());
+    let mut rgba = icon.rgba().to_vec();
+    if on {
+        dot(&mut rgba, w, h, 0.72, 0.28, 0.26);
+    }
+    if let Some(t) = app.tray_by_id("main") {
+        let _ = t.set_icon(Some(tauri::image::Image::new_owned(rgba, w, h)));
+    }
+    #[cfg(windows)]
+    if let Some(window) = app.get_webview_window("main") {
+        let mut alone = vec![0; 32 * 32 * 4];
+        dot(&mut alone, 32, 32, 0.5, 0.5, 0.42);
+        let image = tauri::image::Image::new_owned(alone, 32, 32);
+        let _ = window.set_overlay_icon(on.then_some(image));
+    }
+}
+
+fn dot(rgba: &mut [u8], w: u32, h: u32, cx: f32, cy: f32, radius: f32) {
+    let pixels = (0..h).flat_map(|y| (0..w).map(move |x| (x, y)));
+    for ((x, y), p) in pixels.zip(rgba.as_chunks_mut::<4>().0) {
+        let dx = (x as f32 + 0.5) / w as f32 - cx;
+        let dy = (y as f32 + 0.5) / h as f32 - cy;
+        if dx.hypot(dy) <= radius {
+            *p = [0xe5, 0x48, 0x4d, 0xff];
+        }
+    }
 }
 
 pub fn show(app: &AppHandle) {
@@ -70,8 +192,8 @@ pub fn tray(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, e| match e.id.as_ref() {
             "open" => show(app),
             "compose" => {
+                later(app, Pending::Compose);
                 show(app);
-                let _ = app.emit("compose", ());
             }
             "quit" => quit_after_sending(app),
             _ => {}
@@ -104,7 +226,15 @@ pub fn quit_after_sending(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        app.state::<Outbox>().flush().await;
+        // Message ni parti ni sauvé : quitter le perdrait. La fenêtre revient avec lui.
+        if !app.state::<Outbox>().flush().await {
+            app.state::<Desktop>()
+                .quitting
+                .store(false, Ordering::SeqCst);
+            show(&app);
+            return;
+        }
+        crate::files::clear_opened();
         app.exit(0);
     });
 }
@@ -144,7 +274,7 @@ pub fn watch_all(app: &AppHandle) {
 pub fn unwatch(app: &AppHandle, id: &str) {
     let desktop = app.state::<Desktop>();
     let mut watchers = desktop.watchers.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(task) = watchers.remove(id) {
+    for task in watchers.remove(id).into_iter().flatten() {
         task.abort();
     }
 }
@@ -156,48 +286,48 @@ pub fn watch_account(app: &AppHandle, id: &str) {
     if !service.config.account(id).is_ok_and(|a| a.enabled) {
         return;
     }
-    let (handle, id) = (app.clone(), id.to_string());
-    let account = id.clone();
-    let task = tauri::async_runtime::spawn(async move {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        // Les deux futures vivent dans la même tâche : l'annuler ferme aussi la connexion.
-        tokio::join!(watch(service, account, tx), async {
-            while let Some(event) = rx.recv().await {
-                if let Event::Arrived { rows, .. } = &event {
-                    notify(&handle, rows);
-                }
-                let _ = handle.emit("mail", event);
-            }
-        });
-    });
+    let id = id.to_string();
+    // Une connexion par dossier : au-delà de quatre, des serveurs refusent.
+    let extra = service.config.get().settings.watched;
+    let extra = extra.into_iter().filter(|s| s.account == id).take(4);
+    let mut tasks = vec![follow(app, {
+        let (service, account) = (service.clone(), id.clone());
+        move |tx| watch(service, account, tx)
+    })];
+    for source in extra {
+        let service = service.clone();
+        tasks.push(follow(app, move |tx| watch_folder(service, source, tx)));
+    }
     let desktop = app.state::<Desktop>();
     desktop
         .watchers
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(id, task);
+        .insert(id, tasks);
 }
 
-fn notify(app: &AppHandle, rows: &[Row]) {
-    let focused = app
-        .get_webview_window("main")
-        .is_some_and(|w| w.is_focused().unwrap_or(false));
-    if focused || !app.state::<Service>().config.get().settings.notifications {
-        return;
-    }
-    let who = |r: &Row| {
-        if r.from.name.is_empty() {
-            r.from.email.clone()
-        } else {
-            r.from.name.clone()
-        }
-    };
-    let (title, body) = match rows {
-        [one] => (who(one), one.subject.clone()),
-        many => (
-            format!("{} nouveaux messages", many.len()),
-            many.iter().take(3).map(who).collect::<Vec<_>>().join(", "),
-        ),
-    };
-    let _ = app.notification().builder().title(title).body(body).show();
+fn follow<F: Future<Output = ()> + Send + 'static>(
+    app: &AppHandle,
+    start: impl FnOnce(tokio::sync::mpsc::UnboundedSender<Event>) -> F,
+) -> JoinHandle<()> {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (app, watching) = (app.clone(), start(tx));
+    tauri::async_runtime::spawn(async move {
+        // Les deux futures vivent dans la même tâche : l'annuler ferme aussi la connexion.
+        tokio::join!(watching, async {
+            while let Some(event) = rx.recv().await {
+                match &event {
+                    Event::Arrived { rows, .. } => {
+                        notify::arrived(&app, rows);
+                        badge(&app, true);
+                    }
+                    Event::Problem { message, .. } if app.get_webview_window("main").is_none() => {
+                        notify::show(&app, "Règle en échec", message, None);
+                    }
+                    _ => {}
+                }
+                let _ = app.emit("mail", event);
+            }
+        });
+    })
 }

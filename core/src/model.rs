@@ -97,6 +97,40 @@ pub struct McpSettings {
     pub hidden_accounts: Vec<String>,
 }
 
+/// Étiquette : un mot-clé IMAP, avec le nom et la couleur choisis par l'utilisateur.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tag {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+}
+
+/// Modèle de message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Template {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub subject: String,
+    pub html: String,
+}
+
+fn default_tags() -> Vec<Tag> {
+    [
+        ("$label1", "Important", "#e5484d"),
+        ("$label2", "Travail", "#e08a1e"),
+        ("$label3", "Personnel", "#1f9d61"),
+        ("$label4", "À faire", "#2b8fd0"),
+        ("$label5", "Plus tard", "#b04fd1"),
+    ]
+    .map(|(id, name, color)| Tag {
+        id: id.into(),
+        name: name.into(),
+        color: color.into(),
+    })
+    .into()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -113,6 +147,19 @@ pub struct Settings {
     pub google_client_id: String,
     pub microsoft_client_id: String,
     pub mcp: McpSettings,
+    pub tags: Vec<Tag>,
+    pub templates: Vec<Template>,
+    /// Dossiers épinglés en haut de la barre latérale.
+    pub favorites: Vec<Source>,
+    /// Dossiers surveillés en plus de la boîte de réception.
+    pub watched: Vec<Source>,
+    /// Réserve locale : durée en jours (0 = rien sur l'appareil) et taille en Mo.
+    pub keep_days: u32,
+    pub keep_mb: u32,
+    /// Retire les paramètres de pistage des liens ouverts.
+    pub clean_links: bool,
+    pub sidebar_width: u32,
+    pub list_width: u32,
 }
 
 impl Default for Settings {
@@ -131,6 +178,15 @@ impl Default for Settings {
             google_client_id: String::new(),
             microsoft_client_id: String::new(),
             mcp: McpSettings::default(),
+            tags: default_tags(),
+            templates: vec![],
+            favorites: vec![],
+            watched: vec![],
+            keep_days: 7,
+            keep_mb: 200,
+            clean_links: true,
+            sidebar_width: 240,
+            list_width: 400,
         }
     }
 }
@@ -202,6 +258,9 @@ pub struct Attachment {
 pub struct Unsubscribe {
     pub url: Option<String>,
     pub mailto: Option<String>,
+    /// L'expéditeur accepte un désabonnement direct, sans page web (RFC 8058).
+    #[serde(default)]
+    pub one_click: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -210,6 +269,8 @@ pub struct MessageView {
     #[serde(flatten)]
     pub row: Row,
     pub reply_to: Vec<Person>,
+    /// Copie cachée : présente seulement dans nos propres brouillons.
+    pub bcc: Vec<Person>,
     /// HTML assaini, à afficher uniquement dans une iframe sans script.
     pub html: Option<String>,
     pub text: String,
@@ -218,6 +279,68 @@ pub struct MessageView {
     pub unsubscribe: Option<Unsubscribe>,
     /// `fail` si le serveur a constaté un échec DMARC : expéditeur possiblement usurpé.
     pub dmarc: Option<String>,
+    /// Adresse habituelle du contact que l'expéditeur semble imiter.
+    pub lookalike: Option<String>,
+}
+
+/// Trace d'un déplacement, pour pouvoir l'annuler.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Moved {
+    pub account: String,
+    pub from: String,
+    pub to: String,
+    /// Premier UID attribué à l'arrivée.
+    pub first: u32,
+    pub ids: Vec<String>,
+}
+
+/// Ce qui attend une date : un mail à remettre en réception, ou un brouillon à envoyer.
+/// Le contenu reste sur le serveur ; seule cette référence est enregistrée.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Later {
+    pub id: String,
+    pub kind: LaterKind,
+    pub account: String,
+    pub folder: String,
+    pub message_id: String,
+    /// Secondes Unix.
+    pub at: i64,
+    pub title: String,
+    #[serde(default)]
+    pub replied: Option<MsgRef>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LaterKind {
+    Snooze,
+    Send,
+}
+
+/// Résultat d'une échéance, à montrer à l'utilisateur.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Due {
+    pub item: Later,
+    pub row: Option<Row>,
+    pub error: Option<String>,
+}
+
+/// Volume reçu d'un même expéditeur.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Sender {
+    pub from: Person,
+    pub count: usize,
+    pub unread: usize,
+    pub size: u64,
+    pub last: i64,
+    pub is_list: bool,
+    /// Message le plus récent, d'où lire le lien de désabonnement.
+    pub sample: MsgRef,
+    pub messages: Vec<MsgRef>,
 }
 
 /// Référence à un message.

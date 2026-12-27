@@ -1,6 +1,6 @@
 // Données fictives pour développer l'interface dans un navigateur. Exclu de l'application.
 import { mockIPC, mockWindows } from '@tauri-apps/api/mocks'
-import type { Account, Folder, MsgRef, Query, Role, Row, Settings, Source } from './api'
+import type { Account, Folder, Later, MsgRef, Query, Role, Row, Settings, Source, Tag } from './api'
 
 const server = (host: string, port: number) => ({ host, port, security: 'tls' as const })
 const account = (id: string, email: string, label: string, color: string): Account => ({
@@ -11,8 +11,12 @@ const accounts = [account('a', 'camille@gmail.com', 'Perso', '#2f6af5'), account
 const settings: Settings = {
   theme: (new URLSearchParams(location.search).get('theme') ?? 'dark') as Settings['theme'], density: 'comfortable', layout: 'columns', threads: true,
   remoteImages: false, trustedSenders: [], markReadSecs: 1, undoSendSecs: 10, notifications: true, closeToTray: true, googleClientId: '', microsoftClientId: '',
-  mcp: { enabled: true, organize: true, send: 'drafts', hiddenAccounts: [] }
+  mcp: { enabled: true, organize: true, send: 'drafts', hiddenAccounts: [] },
+  tags: [['$label1', 'Important', '#e5484d'], ['$label2', 'Travail', '#e08a1e'], ['$label3', 'Personnel', '#1f9d61'], ['$label4', 'À faire', '#2b8fd0'], ['$label5', 'Plus tard', '#b04fd1']].map(([id, name, color]) => ({ id, name, color }) as Tag),
+  templates: [{ id: 't', name: 'Accusé de réception', subject: 'Bien reçu', html: '<p>Bonjour,</p><p>Bien reçu, je reviens vers vous.</p>' }],
+  favorites: [{ account: 'b', folder: 'Factures' }], watched: [], keepDays: 7, keepMb: 200, cleanLinks: true, sidebarWidth: 240, listWidth: 400
 }
+let later: Later[] = [{ id: 'l1', kind: 'send', account: 'b', folder: 'Drafts', messageId: 'x', at: Date.now() / 1000 + 86_400, title: 'Relance devis' }]
 const roles: [Role | null, string][] = [['inbox', 'INBOX'], ['drafts', 'Drafts'], ['sent', 'Sent'], ['archive', 'Archive'], ['junk', 'Junk'], ['trash', 'Trash'], [null, 'Factures'], [null, 'Voyages']]
 
 const lines: [string, string, string, string][] = [
@@ -36,7 +40,7 @@ export function installDemo (): void {
   mockWindows('main')
   const is = (m: MsgRef) => (r: Row): boolean => r.account === m.account && r.uid === m.uid
   const handlers: Record<string, (a: any) => unknown> = {
-    bootstrap: () => ({ accounts: location.search.includes('vide') ? [] : accounts, settings, rules: [], version: '0.1.0', executable: 'C:\\Users\\Camille\\AppData\\Local\\Pocket Mail\\pocketmail.exe', autostart: false }),
+    bootstrap: () => ({ accounts: location.search.includes('vide') ? [] : accounts, settings, rules: [], later, version: '0.1.0', executable: 'C:\\Users\\Camille\\AppData\\Local\\Pocket Mail\\pocketmail.exe', autostart: false }),
     folders: ({ account }: { account: string }): Folder[] => roles.map(([role, path]) => ({ path, segments: [path], delimiter: '/', role, selectable: true, total: 9, unread: path === 'INBOX' ? rows.filter((r) => r.account === account && !r.seen).length : 0 })),
     list: ({ sources, cursors, query, limit }: { sources: Source[], cursors: { before: number }[] | null, query: Query, limit: number }) => {
       const start = cursors?.[0]?.before ?? 0
@@ -47,12 +51,19 @@ export function installDemo (): void {
     message: ({ message }: { message: MsgRef }) => {
       const r = rows.find(is(message)) as Row
       const bank = r.from.name === 'Banque'
-      return { ...r, replyTo: [], html: bank ? '<p>Cliquez : <a href="https://voleur.example/x">www.banque.fr</a></p>' : html, text: '', blockedImages: r.isList ? 3 : 0, unsubscribe: r.isList ? { url: 'https://lettre.design/x', mailto: null } : null, dmarc: bank ? 'fail' : 'pass',
-        attachments: r.hasAttachments ? [{ part: '2', name: 'maquettes-v3.pdf', mime: 'application/pdf', size: 2_400_000, inline: false }] : [] }
+      return { ...r, replyTo: [], html: bank ? '<p>Cliquez : <a href="https://voleur.example/x">www.banque.fr</a></p>' : html, text: '', blockedImages: r.isList ? 3 : 0, unsubscribe: r.isList ? { url: 'https://lettre.design/x', mailto: null, oneClick: true } : null, dmarc: bank ? 'fail' : 'pass', bcc: [], lookalike: r.from.name === 'Maman' ? 'maman.martin@free.fr' : null,
+        attachments: r.hasAttachments ? [{ part: '2', name: 'maquettes-v3.pdf', mime: 'application/pdf', size: 2_400_000, inline: false }, { part: '3', name: 'capture.png', mime: 'image/png', size: 40_000, inline: false }] : [] }
     },
     mark: ({ messages, flag, on }: { messages: MsgRef[], flag: string, on: boolean }) => { for (const m of messages) { const r = rows.find(is(m)); if (r && flag === 'seen') r.seen = on; if (r && flag === 'flagged') r.flagged = on } },
     read_all: ({ sources }: { sources: Source[] }) => rows.filter((r) => !r.seen && sources.some((s) => s.account === r.account && s.folder === r.folder)).map((r) => { r.seen = true }).length,
-    move_to_role: ({ messages }: { messages: MsgRef[] }) => { for (const m of messages) rows.splice(rows.findIndex(is(m)), 1) },
+    move_to_role: ({ messages }: { messages: MsgRef[] }) => { for (const m of messages) rows.splice(rows.findIndex(is(m)), 1); return [{ account: 'a', from: 'INBOX', to: 'Archive', first: 1, ids: ['x'] }] },
+    undo_move: () => 1, take_pending: () => [], later: () => later, cancel_later: ({ id }: { id: string }) => { later = later.filter((l) => l.id !== id) },
+    snooze: ({ messages, at }: { messages: MsgRef[], at: number }) => { for (const m of messages) { const r = rows.splice(rows.findIndex(is(m)), 1)[0]; if (r) later = [...later, { id: r.messageId, kind: 'snooze', account: r.account, folder: 'Rappels', messageId: r.messageId, at, title: r.subject }] } },
+    schedule: ({ draft, at }: { draft: { subject: string, account: string }, at: number }) => { later = [...later, { id: String(at), kind: 'send', account: draft.account, folder: 'Drafts', messageId: 'y', at, title: draft.subject }] },
+    cached: () => rows.slice(0, 20), conversation: ({ message }: { message: MsgRef }) => [rows.find((r) => r.messageId === 'm2'), rows.find(is(message))].filter(Boolean),
+    store_usage: () => 38_400_000, try_rule: () => rows.slice(0, 3), run_rules: () => ({ moved: 2, problems: [] }), unsubscribe: () => ({ type: 'done' }),
+    preview: async () => await (await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==')).arrayBuffer(),
+    senders: () => lines.map(([name, email, , a], i) => ({ from: { name, email }, count: 412 - i * 47, unread: 300 - i * 30, size: 90_000_000 - i * 9_000_000, last: Date.now() / 1000 - i * 90_000, isList: i % 2 === 0, sample: { account: a, folder: 'INBOX', uid: 240 - i }, messages: [] })),
     move_messages: ({ messages, folder }: { messages: MsgRef[], folder: string }) => { for (const m of messages) (rows.find(is(m)) as Row).folder = folder },
     clean_html: ({ html }: { html: string }) => html, suggest: () => [{ name: 'Inès Caron', email: 'ines@studio-nord.fr' }], set_settings: () => null, set_rules: () => null,
     save_draft: () => ({ account: 'a', folder: 'Drafts', uid: 1 }), send: () => 'x1', cancel_send: () => true,

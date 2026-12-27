@@ -63,6 +63,7 @@ fun ReadScreen(s: State, row: Row) {
     var details by remember(row.ref) { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
+    var later by remember { mutableStateOf(false) }
     var saving by remember { mutableStateOf<Attachment?>(null) }
     val account = s.account(row.account)
     val allowed = images || s.config.settings.remoteImages || s.config.settings.trustedSenders.any { it.equals(row.from.email, true) }
@@ -70,7 +71,7 @@ fun ReadScreen(s: State, row: Row) {
     LaunchedEffect(row.ref, images) {
         try {
             m = s.api.ask("message") { arg("message", row.ref); arg("images", images) }
-            if (!row.seen) { delay(s.config.settings.markReadSecs * 1000L); s.mark(listOf(row), "seen", true) }
+            if (!row.seen) { delay(s.config.settings.markReadSecs * 1000L); s.mark(listOf(row), "seen", true, quiet = true) }
         } catch (e: MailException) { error = e.message ?: "" }
     }
     val save = rememberLauncherForActivityResult(CreateDocument("application/octet-stream")) { uri ->
@@ -85,12 +86,19 @@ fun ReadScreen(s: State, row: Row) {
 
     fun browse(url: String) {
         if (Uri.parse(url).scheme?.lowercase() !in setOf("http", "https")) return
-        s.run { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)) }
+        s.run {
+            val clean = if (s.config.settings.cleanLinks) s.api.ask<String?>("clean_url") { arg("url", url) } ?: url else url
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clean)).addCategory(Intent.CATEGORY_BROWSABLE))
+        }
     }
     fun link(url: String, shown: String) {
         if (url.startsWith("mailto:", true)) { MailTo.parse(url).let { s.write(people(it.to.orEmpty()), it.subject.orEmpty()) }; return }
         val lie = deceptive(shown, url) ?: return browse(url)
         s.ask = Ask("Lien trompeur ?", "Le texte affiche « ${lie.first} », mais le lien ouvre « ${lie.second} ».", "Ouvrir quand même", danger = true) { browse(url) }
+    }
+    fun leaveList() = s.run {
+        val r: Unsubscribed = s.api.ask("unsubscribe") { arg("message", row.ref) }
+        if (r.url != null) browse(r.url) else s.say(Notice("Désabonnement demandé"))
     }
     fun answer(mode: String) {
         val (draft, quote) = reply(row, m ?: return, mode, account ?: return)
@@ -108,12 +116,14 @@ fun ReadScreen(s: State, row: Row) {
             Tap(if (row.flagged) Icons.starFill else Icons.star, if (row.flagged) "Ne plus suivre" else "Suivre", tint = if (row.flagged) c.warn else c.text) { s.mark(listOf(row), "flagged", !row.flagged) }
             Box {
                 Tap(Icons.dots, "Plus d’actions", tint = c.text) { menu = true }
+                LaterMenu(later, { later = false }) { s.snooze(listOf(row), it) }
                 DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
+                    DropdownMenuItem({ Text("Me le rappeler plus tard…") }, { menu = false; later = true }, leadingIcon = { Ic(Icons.clock) })
                     DropdownMenuItem({ Text("Déplacer…") }, { menu = false; moving = true }, leadingIcon = { Ic(Icons.folderMove) })
                     DropdownMenuItem({ Text("Marquer non lu") }, { menu = false; s.back(); s.mark(listOf(row), "seen", false) }, leadingIcon = { Ic(Icons.envelope) })
                     DropdownMenuItem({ Text("Indésirable") }, { menu = false; s.toRole(listOf(row), "junk") }, leadingIcon = { Ic(Icons.spam) })
                     HorizontalDivider(color = c.border)
-                    for ((id, t) in TAGS) DropdownMenuItem({ Text(t.first) }, { menu = false; s.mark(listOf(row), id, id !in row.tags) }, leadingIcon = { Ic(Icons.tag, tint = t.second) }, trailingIcon = if (id in row.tags) ({ Ic(Icons.check) }) else null)
+                    for (t in s.config.settings.tags) DropdownMenuItem({ Text(t.name) }, { menu = false; s.mark(listOf(row), t.id, t.id !in row.tags) }, leadingIcon = { Ic(Icons.tag, tint = tint(t.color)) }, trailingIcon = if (t.id in row.tags) ({ Ic(Icons.check) }) else null)
                 }
             }
         }
@@ -135,14 +145,14 @@ fun ReadScreen(s: State, row: Row) {
             else if (msg == null) LinearProgressIndicator(Modifier.fillMaxWidth(), color = c.accent, trackColor = c.high)
             else {
                 if (msg.dmarc == "fail") Note(Icons.warning, "Expéditeur non authentifié : l’adresse affichée est peut-être usurpée. Ne donnez aucune information.", bad = true)
+                if (msg.lookalike != null) Note(Icons.warning, "Attention, ce n’est peut-être pas votre contact habituel. Vous écrivez d’ordinaire à ${msg.lookalike} ; ce mail vient de ${row.from.email}.", bad = true)
                 if (msg.blockedImages > 0 && !allowed) Note(Icons.image, "Images distantes bloquées : elles indiquent à l’expéditeur que vous avez lu ce mail.") {
                     Row {
                         TextButton({ images = true }) { Text("Afficher", color = c.accentText) }
                         TextButton({ s.settings { it.copy(trustedSenders = it.trustedSenders + row.from.email) }; images = true }) { Text("Toujours", color = c.accentText) }
                     }
                 }
-                val out = msg.unsubscribe
-                if (out != null) Note(Icons.envelope, "Liste de diffusion.") { TextButton({ out.url?.let(::browse) ?: out.mailto?.let { link(it, "") } }) { Text("Se désabonner", color = c.accentText) } }
+                if (msg.unsubscribe != null) Note(Icons.envelope, "Liste de diffusion.") { TextButton({ leaveList() }) { Text("Se désabonner", color = c.accentText) } }
                 for (f in msg.attachments.filter { !it.inline }) Row(
                     Modifier.fillMaxWidth().clip(radius).border(1.dp, c.strong, radius).clickable(enabled = saving == null) { saving = f; save.launch(safeName(f.name)) }.padding(14.dp, 12.dp),
                     Arrangement.spacedBy(10.dp), Alignment.CenterVertically,

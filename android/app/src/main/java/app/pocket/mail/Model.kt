@@ -18,22 +18,35 @@ import kotlinx.serialization.Serializable
     val enabled: Boolean = false, val organize: Boolean = false, val send: String = "off", val hiddenAccounts: List<String> = emptyList(),
 )
 
+@Serializable data class Tag(val id: String, val name: String, val color: String)
+@Serializable data class Template(val id: String, val name: String, val subject: String = "", val html: String)
+
+/** Réglages complets : ceux qui ne servent qu'au PC sont relus et renvoyés tels quels. */
 @Serializable data class Settings(
     val theme: String = "system", val density: String = "comfortable", val layout: String = "columns", val threads: Boolean = true,
     val remoteImages: Boolean = false, val trustedSenders: List<String> = emptyList(), val markReadSecs: Int = 1, val undoSendSecs: Int = 10,
     val notifications: Boolean = true, val closeToTray: Boolean = true, val googleClientId: String = "", val microsoftClientId: String = "",
-    val mcp: Mcp = Mcp(),
+    val mcp: Mcp = Mcp(), val tags: List<Tag> = emptyList(), val templates: List<Template> = emptyList(),
+    val favorites: List<Source> = emptyList(), val watched: List<Source> = emptyList(), val keepDays: Int = 7, val keepMb: Int = 200,
+    val cleanLinks: Boolean = true, val sidebarWidth: Int = 240, val listWidth: Int = 400,
 )
+
+/** Rappel ou envoi programmé. */
+@Serializable data class Later(val id: String, val kind: String, val account: String, val at: Long, val title: String = "")
+@Serializable data class Due(val item: Later, val row: Row? = null, val error: String? = null)
+@Serializable data class Moved(val account: String, val from: String, val to: String, val first: Long, val ids: List<String>)
+@Serializable data class Unsubscribed(val type: String, val url: String? = null)
 
 @Serializable data class Condition(val field: String, val op: String, val value: String)
 @Serializable data class RuleAction(val type: String, val value: String? = null)
 @Serializable data class Rule(
     val id: String, val name: String, val enabled: Boolean, val account: String? = null, val all: Boolean = true,
-    val conditions: List<Condition> = emptyList(), val actions: List<RuleAction> = emptyList(),
+    val conditions: List<Condition> = emptyList(), val actions: List<RuleAction> = emptyList(), val stop: Boolean = false,
 )
 
 @Serializable data class Config(
     val accounts: List<Account> = emptyList(), val settings: Settings = Settings(), val rules: List<Rule> = emptyList(),
+    val later: List<Later> = emptyList(),
 )
 
 @Serializable data class Folder(
@@ -64,17 +77,17 @@ import kotlinx.serialization.Serializable
 @Serializable data class Message(
     val references: List<String> = emptyList(), val messageId: String = "", val replyTo: List<Person> = emptyList(), val html: String? = null,
     val text: String = "", val attachments: List<Attachment> = emptyList(), val blockedImages: Int = 0, val unsubscribe: Unsubscribe? = null,
-    val dmarc: String? = null, val seen: Boolean = false,
+    val dmarc: String? = null, val bcc: List<Person> = emptyList(), val lookalike: String? = null, val seen: Boolean = false,
 )
 
 @Serializable data class Query(
     val text: String = "", val from: String = "", val to: String = "", val subject: String = "", val unread: Boolean = false,
-    val flagged: Boolean = false, val attachments: Boolean = false,
+    val flagged: Boolean = false, val attachments: Boolean = false, val tag: String = "",
 )
 @Serializable data class Cursor(val source: Source, val before: Long)
 @Serializable data class SourceError(val account: String, val code: String, val message: String)
 @Serializable data class Page(val rows: List<Row>, val next: List<Cursor>? = null, val errors: List<SourceError> = emptyList())
-@Serializable data class Arrivals(val top: Long, val rows: List<Row>)
+@Serializable data class Arrivals(val top: Long, val rows: List<Row>, val problems: List<String> = emptyList())
 @Serializable data class Provider(
     val name: String, val imap: Server, val smtp: Server, val username: String, val auth: List<String>, val ready: List<String> = emptyList(), val hint: String = "",
     val helpUrl: String? = null, val certain: Boolean = true,

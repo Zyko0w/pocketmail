@@ -1,9 +1,10 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import Icon from './lib/Icon.svelte'
   import MailFrame from './MailFrame.svelte'
   import { api, errorText, type Attachment, type MessageView, type Row } from './lib/api'
-  import { fullDate, full_address, initials, key, parsePeople, ref, replyDraft, size, who, type ReplyMode } from './lib/format'
-  import { store, TAGS, tagOf } from './lib/store.svelte'
+  import { escapeHtml, fullDate, full_address, initials, key, ref, replyDraft, shortDate, size, who, type ReplyMode } from './lib/format'
+  import { store, tagOf } from './lib/store.svelte'
 
   let { dark }: { dark: boolean } = $props()
 
@@ -15,6 +16,8 @@
   let raw = $state('')
   let details = $state(false)
   let saving = $state('')
+  let talk = $state.raw<Row[]>([])
+  let shown = $state.raw<{ url: string, name: string } | null>(null)
 
   const row = $derived(store.open)
   const id = $derived(row ? key(row) : '')
@@ -27,11 +30,16 @@
     const target = store.open as Row
     let gone = false
     view = null; error = ''; images = false; raw = ''; menu = null; details = false
+    if (untrack(() => talk).every((r) => key(r) !== id)) talk = []
+    // Seulement si le message a l'air d'appartenir à un échange : la recherche coûte au serveur.
+    if (!untrack(() => talk).length && !target.draft && (target.references.length || target.answered)) {
+      api.conversation(ref(target)).then((l) => { if (!gone) talk = l ?? [] }, () => {})
+    }
     api.message(ref(target), false).then((v) => {
       if (gone) return
       view = v
       const wait = store.settings?.markReadSecs ?? 1
-      if (!v.seen) timer = setTimeout(() => { if (!gone) void store.mark([target], 'seen', true) }, wait * 1000)
+      if (!v.seen) timer = setTimeout(() => { if (!gone) void store.mark([target], 'seen', true, true) }, wait * 1000)
     }, (e: unknown) => { if (!gone) error = errorText(e) })
     let timer: ReturnType<typeof setTimeout> | undefined
     return () => { gone = true; clearTimeout(timer) }
@@ -56,7 +64,7 @@
     if (!view) return
     store.edit({
       draft: {
-        account: view.account, from: view.from.email, to: view.to, cc: view.cc, bcc: [], subject: view.subject, html: view.html ?? '',
+        account: view.account, from: view.from.email, to: view.to, cc: view.cc, bcc: view.bcc, subject: view.subject, html: view.html ?? '',
         inReplyTo: view.references.at(-1) ?? null, references: view.references, replied: null, draft: ref(view),
         forwarded: files.map((f) => ({ message: ref(view as MessageView), part: f.part, name: f.name, mime: f.mime }))
       },
@@ -65,7 +73,7 @@
   }
 
   async function link (href: string, text: string): Promise<void> {
-    if (/^mailto:/i.test(href)) { mailto(href); return }
+    if (/^mailto:/i.test(href)) { store.mailto(href); return }
     // Le texte affiche un site, le lien en ouvre un autre : signature classique du hameçonnage.
     const shown = /^(?:https?:\/\/)?([\w-]+(?:\.[\w-]+)+)/i.exec(text)?.[1]?.replace(/^www\./, '').toLowerCase()
     let real = ''
@@ -74,17 +82,41 @@
       await store.ask({ title: 'Lien trompeur ?', text: `Le texte affiche «\u00a0${shown}\u00a0», mais le lien ouvre «\u00a0${real}\u00a0».`, ok: 'Ouvrir quand même', danger: true }) === null) return
     void store.run(() => api.openUrl(href))
   }
-  function mailto (href: string): void {
-    try {
-      const u = new URL(href)
-      store.write(parsePeople(decodeURIComponent(u.pathname)), u.searchParams.get('subject') ?? '')
-    } catch { store.toast('Adresse illisible.', { bad: true }) }
+
+  let leaving = $state(false)
+  async function unsubscribe (): Promise<void> {
+    if (!row) return
+    leaving = true
+    await store.run(async () => {
+      const r = await api.unsubscribe(ref(row))
+      if (r.type === 'open') { await api.openUrl(r.url); store.toast('Terminez le désabonnement dans la page ouverte.') } else store.toast('Désabonnement demandé')
+    })
+    leaving = false
   }
 
-  function unsubscribe (): void {
-    const u = view?.unsubscribe
-    if (u?.url) void store.run(() => api.openUrl(u.url as string))
-    else if (u?.mailto) mailto(u.mailto)
+  /** Impression dans un cadre isolé, sans script : le mail ne touche jamais la page. */
+  function print (): void {
+    if (!view) return
+    const v = view
+    const f = document.createElement('iframe')
+    f.setAttribute('sandbox', 'allow-same-origin allow-modals')
+    f.style.cssText = 'position:fixed;left:-10000px;width:800px;height:600px;border:0'
+    const line = (a: string, b: string): string => b ? `<div><b>${a}</b> ${escapeHtml(b)}</div>` : ''
+    f.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(v.subject || 'Message')}</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:${allowed ? ' https:' : ''}">
+<style>body{margin:0;font:13px/1.5 'Segoe UI',system-ui,sans-serif;color:#000;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap;font:inherit}
+.pm-head{margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid #999}.pm-head h1{margin:0 0 8px;font-size:18px}</style></head>
+<body><div class="pm-head"><h1>${escapeHtml(v.subject || '(sans objet)')}</h1>${line('De', full_address(v.from))}${line('À', v.to.map(full_address).join(', '))}${line('Copie', v.cc.map(full_address).join(', '))}${line('Date', fullDate(v.date))}${line('Pièces jointes', files.map((x) => x.name).join(', '))}</div>
+${v.html ?? `<pre>${escapeHtml(v.text)}</pre>`}</body></html>`
+    f.onload = () => {
+      const w = f.contentWindow
+      if (!w) return
+      // Le cadre garde le clavier : sans cela, les raccourcis resteraient muets après l'impression.
+      w.addEventListener('afterprint', () => { window.focus(); setTimeout(() => f.remove(), 500) })
+      w.focus()
+      w.print()
+    }
+    document.body.append(f)
   }
 
   async function save (f: Attachment): Promise<void> {
@@ -93,6 +125,29 @@
     await store.run(async () => { if (await api.saveAttachment(ref(row), f.part, f.name)) store.toast('Fichier enregistré') })
     saving = ''
   }
+  const IMAGE = /^image\/(png|jpeg|jpg|gif|webp|bmp)$/i
+  const DOCUMENT = /\.(pdf|png|jpe?g|gif|webp|bmp|heic|tiff?|txt|log|md|csv|docx?|xlsx?|pptx?|od[tsp]|rtf|ics|vcf|eml|mp3|m4a|wav|ogg|mp4|mov|webm|epub)$/i
+  /** Image : aperçu ici. Document : ouvert par son logiciel. Le reste s'enregistre. */
+  async function open (f: Attachment): Promise<void> {
+    if (!row) return
+    if (!IMAGE.test(f.mime) && !DOCUMENT.test(f.name)) return save(f)
+    saving = f.part
+    await store.run(async () => {
+      if (!IMAGE.test(f.mime)) return api.openAttachment(ref(row), f.part, f.name)
+      closePreview()
+      shown = { url: URL.createObjectURL(new Blob([await api.preview(ref(row), f.part)], { type: f.mime })), name: f.name }
+    })
+    saving = ''
+  }
+  function closePreview (): void { if (shown) URL.revokeObjectURL(shown.url); shown = null }
+  const saveAll = (): Promise<boolean> => store.run(async () => {
+    const n = row ? await api.saveAll(ref(row)) : 0
+    if (n) store.toast(n > 1 ? `${n} fichiers enregistrés` : 'Fichier enregistré')
+  })
+  $effect(() => {
+    addEventListener('print-mail', print)
+    return () => removeEventListener('print-mail', print)
+  })
   $effect(() => {
     const on = (e: Event): void => reply((e as CustomEvent<ReplyMode>).detail)
     addEventListener('reply', on)
@@ -127,13 +182,14 @@
       {/if}
       <button type="button" class="icon-btn" title="Déplacer (M)" aria-label="Déplacer" onclick={() => { store.picked.clear(); store.palette = 'move' }}><Icon name="folderMove" /></button>
       <button type="button" class="icon-btn danger" title="Supprimer (Suppr)" aria-label="Supprimer" onclick={() => store.trash([row])}><Icon name="trash" /></button>
+      <button type="button" class="icon-btn" title="Me le rappeler plus tard (H)" aria-label="Me le rappeler plus tard" onclick={(e) => store.snooze([row], e.clientX, e.clientY + 12)}><Icon name="clock" /></button>
       <span class="sep"></span>
       <button type="button" class={['icon-btn', row.flagged && 'starred']} title="Suivre (S)" aria-label="Suivre" aria-pressed={row.flagged} onclick={() => store.mark([row], 'flagged', !row.flagged)}><Icon name={row.flagged ? 'starFill' : 'star'} /></button>
       <div class="drop">
         <button type="button" class="icon-btn" title="Étiquettes" aria-label="Étiquettes" aria-expanded={menu === 'tags'} onclick={(e) => { e.stopPropagation(); menu = menu === 'tags' ? null : 'tags' }}><Icon name="tag" /></button>
         {#if menu === 'tags'}
           <div class="menu">
-            {#each TAGS as t (t.id)}
+            {#each store.settings?.tags ?? [] as t (t.id)}
               {const on = $derived(row.tags.includes(t.id))}
               <button type="button" aria-pressed={on} onclick={() => store.mark([row], t.id, !on)}><i style:background={t.color}></i> {t.name} {#if on}<Icon name="check" size={13} />{/if}</button>
             {/each}
@@ -146,6 +202,7 @@
           <div class="menu right">
             <button type="button" onclick={() => store.mark([row], 'seen', !row.seen)}><Icon name="envelope" /> {row.seen ? 'Marquer non lu' : 'Marquer lu'}</button>
             <button type="button" onclick={() => store.toRole([row], 'junk')}><Icon name="spam" /> Indésirable</button>
+            <button type="button" disabled={!view} onclick={print}><Icon name="printer" /> Imprimer ou PDF</button>
             <button type="button" onclick={() => store.run(() => api.saveMessage(ref(row), row.subject || 'message'))}><Icon name="download" /> Enregistrer (.eml)</button>
             <button type="button" onclick={() => store.run(async () => { raw = await api.source(ref(row)) })}><Icon name="list" /> Voir la source</button>
           </div>
@@ -167,6 +224,7 @@
             <dl class="selectable">
               <dt>À</dt><dd>{row.to.map(full_address).join(', ')}</dd>
               {#if row.cc.length}<dt>Copie</dt><dd>{row.cc.map(full_address).join(', ')}</dd>{/if}
+              {#if view?.bcc.length}<dt>Copie cachée</dt><dd>{view.bcc.map(full_address).join(', ')}</dd>{/if}
               {#if view?.replyTo.length}<dt>Réponse</dt><dd>{view.replyTo.map(full_address).join(', ')}</dd>{/if}
               <dt>Taille</dt><dd>{size(row.size)}</dd>
             </dl>
@@ -178,6 +236,9 @@
       {#if view?.dmarc === 'fail'}
         <div class="note bad"><Icon name="warning" /> <span>Expéditeur non authentifié : l’adresse affichée est peut-être usurpée. Ne donnez aucune information.</span></div>
       {/if}
+      {#if view?.lookalike}
+        <div class="note bad"><Icon name="warning" /> <span>Attention, ce n’est peut-être pas votre contact habituel. Vous écrivez d’ordinaire à <b>{view.lookalike}</b> ; ce mail vient de <b>{view.from.email}</b>.</span></div>
+      {/if}
       {#if view && view.blockedImages > 0 && !allowed}
         <div class="note">
           <Icon name="image" /> <span>Images distantes bloquées : elles permettent de savoir que vous avez lu ce mail.</span>
@@ -186,19 +247,21 @@
         </div>
       {/if}
       {#if view?.unsubscribe}
-        <div class="note"><Icon name="envelope" /> <span>Liste de diffusion.</span> <button type="button" class="btn sm ghost" onclick={unsubscribe}>Se désabonner</button></div>
+        <div class="note"><Icon name="envelope" /> <span>Liste de diffusion.</span> <button type="button" class="btn sm ghost" disabled={leaving} onclick={unsubscribe}>Se désabonner</button></div>
       {/if}
 
       {#if files.length}
         <ul class="files">
           {#each files as f (f.part)}
             <li>
-              <button type="button" title="Enregistrer {f.name}" disabled={saving === f.part} onclick={() => save(f)}>
-                <Icon name={saving === f.part ? 'arrowClockwise' : RISKY.test(f.name) ? 'warning' : 'paperclip'} />
-                <span class="truncate">{f.name}</span><small>{size(f.size)}</small><Icon name="download" size={14} />
+              <button type="button" title={DOCUMENT.test(f.name) || IMAGE.test(f.mime) ? `Ouvrir ${f.name}` : `Enregistrer ${f.name}`} disabled={saving === f.part} onclick={() => open(f)}>
+                <Icon name={saving === f.part ? 'arrowClockwise' : RISKY.test(f.name) ? 'warning' : IMAGE.test(f.mime) ? 'image' : 'paperclip'} />
+                <span class="truncate">{f.name}</span><small>{size(f.size)}</small>
               </button>
+              <button type="button" class="get" title="Enregistrer {f.name}" aria-label="Enregistrer {f.name}" disabled={saving === f.part} onclick={() => save(f)}><Icon name="download" size={14} /></button>
             </li>
           {/each}
+          {#if files.length > 1}<li><button type="button" onclick={saveAll}><Icon name="download" size={14} /> Tout enregistrer</button></li>{/if}
         </ul>
       {/if}
 
@@ -215,9 +278,25 @@
       {:else}
         <div class="text selectable">{view.text}</div>
       {/if}
+
+      {#if talk.length > 1}
+        <section class="talk" aria-label="Conversation">
+          <h3 class="eyebrow">Conversation · {talk.length} messages</h3>
+          {#each talk as r (key(r))}
+            <button type="button" aria-current={r.messageId === row.messageId ? 'true' : undefined} onclick={() => { store.open = r }}>
+              <b class="truncate">{who(r.from)}</b><span class="truncate">{r.subject || '(sans objet)'}</span><time>{shortDate(r.date)}</time>
+            </button>
+          {/each}
+        </section>
+      {/if}
     </article>
   {/if}
 </section>
+
+{#if shown}
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+  <dialog class="preview" aria-label={shown.name} {@attach (d: HTMLDialogElement) => { d.showModal() }} onclose={closePreview} onclick={closePreview}><img src={shown.url} alt={shown.name} /></dialog>
+{/if}
 
 <style>
   .reader { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
@@ -255,6 +334,18 @@
   .files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; }
   .files button { display: flex; align-items: center; gap: 9px; max-width: 320px; min-height: 36px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); font-size: 13px; cursor: pointer; }
   .files button:hover { border-color: var(--accent); background: var(--accent-soft); }
+  .files li { display: flex; }
+  .files .get { margin-left: -1px; border-radius: 0 var(--radius) var(--radius) 0; }
+  .files li:has(.get) button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
+  .files .get { padding: 0 10px; }
+  .preview { width: auto; max-width: 92vw; max-height: 92vh; padding: 0; border: 0; background: transparent; cursor: zoom-out; }
+  .preview img { display: block; max-width: 92vw; max-height: 92vh; border-radius: var(--radius); }
+  .talk { display: grid; gap: 2px; margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .talk h3 { margin-bottom: 8px; color: var(--text-dim); }
+  .talk button { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto; gap: 12px; min-height: 36px; align-items: center; padding: 0 12px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text-muted); font-size: 13px; text-align: left; cursor: pointer; }
+  .talk button:hover { background: var(--surface-2); }
+  .talk button[aria-current] { background: var(--accent-soft); color: var(--text); }
+  .talk time { color: var(--text-dim); font: 500 11px/1 var(--mono); }
   .files small { flex: none; color: var(--text-dim); font: 500 11px/1 var(--mono); }
   .adapt { display: flex; align-items: center; gap: 6px; margin: 0 0 8px auto; padding: 0; border: 0; background: transparent; color: var(--text-dim); font-size: 12px; cursor: pointer; }
   .adapt:hover { color: var(--accent-text); }

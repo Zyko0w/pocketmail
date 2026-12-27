@@ -29,7 +29,7 @@ struct Entry {
 #[derive(Default)]
 pub struct Files(Mutex<HashMap<String, Entry>>);
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Picked {
     pub id: String,
     pub name: String,
@@ -107,6 +107,20 @@ impl Files {
         Ok(out)
     }
 
+    /// Retrouve des fichiers déjà joints, pour rouvrir un message non parti.
+    pub fn picked(&self, ids: &[String]) -> Vec<Picked> {
+        let map = self.lock();
+        ids.iter()
+            .filter_map(|id| {
+                map.get(id).map(|e| Picked {
+                    id: id.clone(),
+                    name: e.name.clone(),
+                    size: e.size,
+                })
+            })
+            .collect()
+    }
+
     pub fn drop_ids(&self, ids: &[String]) {
         let mut map = self.lock();
         for id in ids {
@@ -170,9 +184,78 @@ pub async fn save_received(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Types ouverts directement. Tout le reste s'enregistre d'abord : une liste d'interdits
+/// oublierait toujours un format exécutable.
+const OPENABLE: &[&str] = &[
+    "pdf", "png", "jpg", "jpeg", "gif", "webp", "bmp", "heic", "tif", "tiff", "txt", "log", "md",
+    "csv", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "ics", "vcf",
+    "eml", "mp3", "m4a", "wav", "ogg", "mp4", "mov", "webm", "epub",
+];
+
+pub fn openable(name: &str) -> bool {
+    name.rsplit_once('.')
+        .is_some_and(|(_, e)| OPENABLE.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+fn opened_dir() -> PathBuf {
+    std::env::temp_dir().join("PocketMail-ouverts")
+}
+
+/// Copies temporaires des pièces jointes ouvertes : effacées au démarrage et à la fermeture.
+pub fn clear_opened() {
+    let _ = std::fs::remove_dir_all(opened_dir());
+}
+
+pub async fn to_open(name: &str, data: &[u8]) -> Result<PathBuf> {
+    let name = safe_name(name);
+    if !openable(&name) {
+        return Err(Error::Invalid(
+            "Ce type de fichier ne s'ouvre pas directement. Enregistrez-le d'abord.".into(),
+        ));
+    }
+    let dir = opened_dir().join(new_id()?);
+    tokio::fs::create_dir_all(&dir).await?;
+    let path = dir.join(name);
+    save_received(&path, data).await?;
+    Ok(path)
+}
+
+/// Chemin libre dans `dir` : n'écrase jamais un fichier existant.
+pub fn free_path(dir: &Path, name: &str) -> PathBuf {
+    let name = safe_name(name);
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.clone(), String::new()),
+    };
+    let mut path = dir.join(&name);
+    for i in 2.. {
+        if !path.exists() {
+            break;
+        }
+        path = dir.join(format!("{stem} ({i}){ext}"));
+    }
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_documents_open_directly() {
+        assert!(openable("Facture.PDF") && openable("a.docx"));
+        for bad in [
+            "a.exe",
+            "a.pdf.lnk",
+            "a.docm",
+            "a.html",
+            "a.svg",
+            "a.url",
+            "pdf",
+        ] {
+            assert!(!openable(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn hostile_names_are_neutralised() {

@@ -7,7 +7,7 @@ if [ "$1" = stop ]; then doveadm -c "$dir/dovecot.conf" stop; exit; fi
 mkdir -p "$dir/run" "$dir/mail"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
   -keyout "$dir/key.pem" -out "$dir/cert.pem" 2>/dev/null
-printf 'alice@test.fr:{PLAIN}secret-a\nbob@test.fr:{PLAIN}secret-b\n' > "$dir/users"
+printf 'alice@test.fr:{PLAIN}secret-a\nbob@test.fr:{PLAIN}secret-b\ncarole@test.fr:{PLAIN}secret-c\ndavid@test.fr:{PLAIN}secret-d\n' > "$dir/users"
 chown -R mail:mail "$dir/mail"
 chmod 755 "$dir"; chmod 644 "$dir/users"
 cat > "$dir/dovecot.conf" <<C

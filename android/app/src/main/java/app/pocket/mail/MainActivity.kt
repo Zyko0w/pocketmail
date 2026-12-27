@@ -41,11 +41,14 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val app get() = application as App
     private var left = 0L
+    private var clock: Job? = null
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -69,6 +72,13 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); mailto(intent) }
 
     private fun mailto(i: Intent?) {
+        // Ligne de message glissée par nos propres notifications.
+        i?.getStringExtra(App.OPEN)?.let { text ->
+            i.removeExtra(App.OPEN)
+            val row = runCatching { json.decodeFromString<Row>(text) }.getOrNull() ?: return
+            app.scope.launchWhenReady(app.state) { while (app.state.stack.size > 1) app.state.back(); app.state.open(Screen.Read(row)) }
+            return
+        }
         val uri = i?.dataString?.takeIf { it.startsWith("mailto:", true) } ?: return
         val m = runCatching { MailTo.parse(uri) }.getOrNull() ?: return
         app.scope.launchWhenReady(app.state) { app.state.write(people(m.to.orEmpty()), m.subject.orEmpty()) }
@@ -84,12 +94,16 @@ class MainActivity : ComponentActivity() {
             app.api.raw("watch") { arg("on", true) }
             if (app.state.ready) app.state.refresh()
         }
+        clock = app.scope.launch {
+            while (true) { runCatching { app.state.due() }; delay(30_000) }
+        }
     }
 
     /** Hors écran, plus aucune connexion ouverte : la relève périodique prend le relais. */
     override fun onStop() {
         super.onStop()
         app.visible = false
+        clock?.cancel()
         left = SystemClock.elapsedRealtime()
         app.state.flush()
         app.state.sending?.takeIf { it.isActive }?.let { job -> app.scope.launch { Hold.during(app, "Envoi du message…") { job.join() } } }

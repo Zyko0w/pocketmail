@@ -27,6 +27,9 @@ class Fake(private var config: Config = sample) : Engine {
                 if (!paged) ok(Page(all)) else if (text.contains("\"cursors\":")) ok(Page(all.drop(10))) else ok(Page(all.take(10), listOf(Cursor(Source("a", "INBOX"), 91))))
             }
             "read_all" -> ok(5)
+            "move_to_role", "move" -> ok(listOf(Moved("a", "INBOX", "Archive", 5, listOf("x"))))
+            "undo_move" -> ok(1)
+            "cached" -> ok(emptyList<Row>())
             "message" -> ok(if (text.contains("\"uid\":95")) phishing else message)
             "save_draft" -> ok(MsgRef("a", "Drafts", 7))
             "suggest" -> ok(listOf(Person("Inès Caron", "ines@studio-nord.fr")))
@@ -40,7 +43,7 @@ class Fake(private var config: Config = sample) : Engine {
         private const val NOW = 1_798_100_000L
         val sample = Config(
             listOf(Account("a", "camille@gmail.com", "Camille", "Perso", "#2f6af5", signature = "Camille"), Account("b", "c.martin@studio-nord.fr", "Camille", "Studio Nord", "#e59a2f")),
-            Settings(theme = "dark"), listOf(Rule("r", "Ranger les factures", true)),
+            Settings(theme = "dark", tags = listOf(Tag("\$label2", "Travail", "#e08a1e")), templates = listOf(Template("t", "Modèle", "", "<p>x</p>"))), listOf(Rule("r", "Ranger les factures", true)),
         )
         val folders = listOf(Folder("INBOX", listOf("INBOX"), "inbox", unread = 4), Folder("Archive", listOf("Archive"), "archive"), Folder("Drafts", listOf("Drafts"), "drafts"), Folder("Trash", listOf("Trash"), "trash"), Folder("Factures", listOf("Factures"), unread = 1), Folder("Voyages", listOf("Voyages")))
         private val lines = listOf(

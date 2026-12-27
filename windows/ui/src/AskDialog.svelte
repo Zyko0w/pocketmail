@@ -10,7 +10,7 @@
     <h2 id="ask-title">{ask.title}</h2>
     {#if ask.text}<p class="muted">{ask.text}</p>{/if}
     <!-- svelte-ignore a11y_autofocus -->
-    {#if ask.input !== undefined}<input class="input" bind:value required maxlength="100" aria-labelledby="ask-title" autocomplete="off" autofocus />{/if}
+    {#if ask.input !== undefined}<input class="input" type={ask.type ?? 'text'} bind:value required maxlength="100" aria-labelledby="ask-title" autocomplete="off" autofocus />{/if}
     <footer>
       <button type="button" class="btn ghost" onclick={() => ask.done(null)}>Annuler</button>
       <button type="submit" class={['btn', ask.danger ? 'danger' : 'primary']}>{ask.ok}</button>

@@ -5,10 +5,11 @@
   import { api, errorText, type Draft } from './lib/api'
   import { escapeHtml, full_address, size, validEmail } from './lib/format'
   import type { IconName } from './lib/icons'
-  import { store, type Compose } from './lib/store.svelte'
+  import { store, type OpenCompose } from './lib/store.svelte'
 
-  let { compose }: { compose: Compose } = $props()
+  let { compose }: { compose: OpenCompose } = $props()
   const initial = untrack(() => compose)
+  const cid = initial.id
   let draft = $state<Draft>(structuredClone($state.snapshot(initial.draft) as Draft))
   let files = $state.raw(initial.files)
   let copies = $state(initial.draft.cc.length + initial.draft.bcc.length > 0)
@@ -21,6 +22,11 @@
   const inputs: (ReturnType<typeof PeopleInput> | undefined)[] = $state([])
   let timer: ReturnType<typeof setTimeout> | undefined
   let saving: Promise<boolean> | null = null
+  let picker = $state<'text' | 'back' | null>(null)
+  let imageInput: HTMLInputElement | undefined = $state()
+  let wrote = initial.draft.html
+  $effect(() => { store.titles.set(cid, draft.subject) })
+  $effect(() => () => { store.titles.delete(cid) })
 
   const senders = $derived(store.accounts.filter((a) => a.enabled).flatMap((a) => [a.email, ...a.aliases].map((e) => ({ a, e }))))
 
@@ -28,6 +34,7 @@
     editor = el
     void untrack(async () => {
       el.innerHTML = await api.cleanHtml(draft.html)
+      wrote = el.innerHTML
       if (draft.to.length) { el.focus(); getSelection()?.collapse(el, 0) }
     })
     return () => clearTimeout(timer)
@@ -49,6 +56,7 @@
     dirty = false
     saving = api.saveDraft(current(), files.map((f) => f.id)).then((at) => {
       draft.draft = at
+      void store.checkLater()
       saved = `Brouillon enregistré à ${new Date().toLocaleTimeString('fr', { hour: '2-digit', minute: '2-digit' })}`
       return true
     }, (e: unknown) => {
@@ -62,27 +70,28 @@
     return ok
   }
 
-  async function send (): Promise<void> {
+  async function send (at: number | null = null): Promise<void> {
     if (busy) return
     const d = current()
     const all = [...d.to, ...d.cc, ...d.bcc]
     if (!all.length) return void store.toast('Ajoutez au moins un destinataire.', { bad: true })
     const wrong = all.find((p) => !validEmail(p.email))
     if (wrong) return void store.toast(`Adresse incorrecte : ${wrong.email}`, { bad: true })
-    if (!d.subject.trim() && await store.ask({ title: 'Envoyer sans objet ?', ok: 'Envoyer' }) === null) return
+    if (!d.subject.trim() && await store.ask({ title: 'Envoyer sans objet ?', ok: at ? 'Programmer' : 'Envoyer' }) === null) return
     const written = (editor?.innerText ?? '').split(/a écrit :/)[0] ?? ''
     if (/pi[èe]ces? jointes?|ci-joint|en pj\b/i.test(written) && !files.length && !d.forwarded.length &&
       await store.ask({ title: 'Pièce jointe oubliée ?', text: 'Vous parlez d’une pièce jointe, mais il n’y en a pas.', ok: 'Envoyer quand même' }) === null) return
     busy = true
     clearTimeout(timer)
     if (saving) await saving
-    if (!await store.send({ draft: { ...d, draft: ($state.snapshot(draft) as Draft).draft }, files })) busy = false
+    const c = { draft: { ...d, draft: ($state.snapshot(draft) as Draft).draft }, files }
+    if (!await (at ? store.schedule(cid, c, at) : store.send(cid, c))) busy = false
   }
 
   async function close (): Promise<void> {
     if (dirty && !await save(true)) return
     void api.releaseFiles(files.map((f) => f.id))
-    store.closeCompose()
+    store.closeCompose(cid)
   }
   async function discard (): Promise<void> {
     if (await store.ask({ title: 'Jeter ce message ?', ok: 'Jeter', danger: true }) === null) return
@@ -92,7 +101,7 @@
     const at = draft.draft
     if (at) await store.run(() => api.purge([$state.snapshot(at)]))
     void api.releaseFiles(files.map((f) => f.id))
-    store.closeCompose()
+    store.closeCompose(cid)
   }
 
   async function attach (list: Iterable<File>): Promise<void> {
@@ -107,10 +116,60 @@
     const c = e.clipboardData
     if (!c) return
     e.preventDefault()
-    if (c.files.length) return attach(c.files)
+    // Une capture d'écran collée va dans le texte ; un autre fichier devient une pièce jointe.
     const html = c.getData('text/html')
+    if (c.files.length && !html) {
+      const images = [...c.files].filter((f) => INLINE.test(f.type))
+      await embed(images)
+      const rest = [...c.files].filter((f) => !images.includes(f))
+      return rest.length ? attach(rest) : undefined
+    }
     const clean = html ? await api.cleanHtml(html) : escapeHtml(c.getData('text/plain')).replaceAll('\n', '<br>')
     document.execCommand('insertHTML', false, clean)
+  }
+
+  const INLINE = /^image\/(png|jpeg|gif|webp)$/
+  /** Insère des images dans le texte ; les trop lourdes sont jointes. */
+  async function embed (list: File[]): Promise<void> {
+    for (const f of list) {
+      if (f.size > 3 << 20) { await attach([f]); continue }
+      const url = await new Promise<string>((resolve, reject) => {
+        const r = new FileReader()
+        r.onload = () => resolve(String(r.result))
+        r.onerror = () => reject(new Error('Image illisible.'))
+        r.readAsDataURL(f)
+      })
+      format('insertHTML', `<img src="${url}" alt="">`)
+    }
+  }
+
+  const COLORS = ['#6b7280', '#d92d20', '#c2570c', '#15803d', '#2563eb', '#9333ea']
+  const MARKS = ['transparent', '#fff2a8', '#ffd6a5', '#c9f2d4', '#cfe3ff', '#f3d1fb']
+  function paint (color: string): void {
+    document.execCommand('styleWithCSS', false, 'true')
+    format(picker === 'back' ? 'hiliteColor' : 'foreColor', color)
+    document.execCommand('styleWithCSS', false, 'false')
+    picker = null
+  }
+
+  /** Modèles : insérer, ou garder le message en cours. */
+  function models (e: MouseEvent): void {
+    const list = store.settings?.templates ?? []
+    store.menu = {
+      x: e.clientX, y: e.clientY,
+      items: [...list.map((t) => ({ name: t.name, icon: 'file' as const, run: async () => {
+        if (!draft.subject) draft.subject = t.subject
+        const html = await api.cleanHtml(t.html)
+        // Message encore vierge : le modèle le remplit. Sinon, il s'insère au curseur.
+        if (editor && editor.innerHTML === wrote) { editor.focus(); getSelection()?.collapse(editor, 0) }
+        format('insertHTML', html)
+      } })), { name: 'Enregistrer comme modèle…', icon: 'plus' as const, run: async () => {
+        const name = (await store.ask({ title: 'Nom du modèle', ok: 'Enregistrer', input: draft.subject }))?.trim()
+        if (!name) return
+        await store.saveSettings({ templates: [...list, { id: crypto.randomUUID(), name, subject: draft.subject, html: editor?.innerHTML ?? '' }] })
+        store.toast('Modèle enregistré')
+      } }]
+    }
   }
 
   // `execCommand` est ancien mais reste l'éditeur natif de WebView2 : aucune bibliothèque à charger.
@@ -128,12 +187,13 @@
   const TOOLS: [IconName, string, () => void][] = [
     ['textB', 'Gras (Ctrl+B)', () => format('bold')], ['textI', 'Italique (Ctrl+I)', () => format('italic')],
     ['textU', 'Souligné (Ctrl+U)', () => format('underline')], ['list', 'Liste', () => format('insertUnorderedList')],
-    ['quotes', 'Citation', () => format('formatBlock', 'blockquote')], ['link', 'Lien', () => void addLink()]
+    ['quotes', 'Citation', () => format('formatBlock', 'blockquote')], ['link', 'Lien', () => void addLink()],
+    ['image', 'Image dans le texte', () => imageInput?.click()]
   ]
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class={['composer', big && 'big', dropping && 'dropping']} role="dialog" aria-label="Nouveau message" tabindex="-1"
+<div class={['composer', big && 'big', dropping && 'dropping', compose.small && 'small']} role="dialog" aria-label="Nouveau message" tabindex="-1"
   onkeydown={(e) => {
     if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); void send() }
     if (e.ctrlKey && e.key === 's') { e.preventDefault(); void save(true) }
@@ -144,6 +204,7 @@
   <header>
     <b class="truncate">{draft.subject || 'Nouveau message'}</b>
     <span class="muted state" aria-live="polite">{saved}</span>
+    <button type="button" class="icon-btn" aria-label="Replier en bas" title="Replier en bas" onclick={() => store.focusCompose(null)}><Icon name="minus" /></button>
     <button type="button" class="icon-btn" aria-label={big ? 'Réduire' : 'Agrandir'} title={big ? 'Réduire' : 'Agrandir'} onclick={() => { big = !big }}><Icon name="arrowsDownUp" /></button>
     <button type="button" class="icon-btn" aria-label="Fermer et garder le brouillon" title="Fermer (le brouillon est gardé)" onclick={close}><Icon name="x" /></button>
   </header>
@@ -184,18 +245,33 @@
   {/if}
 
   <footer>
-    <button type="button" class="btn primary" title="Envoyer (Ctrl+Entrée)" disabled={busy} onclick={send}><Icon name="paperPlane" /> Envoyer</button>
+    <button type="button" class="btn primary" title="Envoyer (Ctrl+Entrée)" disabled={busy} onclick={() => send()}><Icon name="paperPlane" /> Envoyer</button>
+    <button type="button" class="icon-btn" title="Programmer l’envoi" aria-label="Programmer l’envoi" disabled={busy} onclick={(e) => store.pickDate(e.clientX, e.clientY - 260, 'Envoyer le', (at) => send(at))}><Icon name="clock" /></button>
     <button type="button" class="icon-btn" title="Joindre un fichier" aria-label="Joindre un fichier" onclick={pick}><Icon name="paperclip" /></button>
     <span class="sep"></span>
     {#each TOOLS as [icon, name, run] (icon)}
       <button type="button" class="icon-btn" title={name} aria-label={name} onpointerdown={(e) => e.preventDefault()} onclick={run}><Icon name={icon} /></button>
     {/each}
+    <span class="colors">
+      <button type="button" class="icon-btn" title="Couleur du texte" aria-label="Couleur du texte" aria-expanded={picker === 'text'} onpointerdown={(e) => e.preventDefault()} onclick={() => { picker = picker === 'text' ? null : 'text' }}><Icon name="palette" /></button>
+      <button type="button" class="icon-btn" title="Surligner" aria-label="Surligner" aria-expanded={picker === 'back'} onpointerdown={(e) => e.preventDefault()} onclick={() => { picker = picker === 'back' ? null : 'back' }}><Icon name="highlighter" /></button>
+      {#if picker}
+        <span class="swatches">{#each picker === 'text' ? COLORS : MARKS as color (color)}<button type="button" class={{ none: color === 'transparent' }} style:background={color} aria-label={color === 'transparent' ? 'Aucun surlignage' : color} onpointerdown={(e) => e.preventDefault()} onclick={() => paint(color)}></button>{/each}</span>
+      {/if}
+    </span>
+    <button type="button" class="icon-btn" title="Modèles" aria-label="Modèles" onpointerdown={(e) => e.preventDefault()} onclick={models}><Icon name="file" /></button>
+    <input class="sr-only" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple tabindex="-1" aria-hidden="true" bind:this={imageInput} onchange={(e) => { const t = e.currentTarget; void embed([...t.files ?? []]).then(() => { t.value = '' }) }} />
     <button type="button" class="icon-btn danger end" title="Jeter" aria-label="Jeter le message" disabled={busy} onclick={discard}><Icon name="trash" /></button>
   </footer>
 </div>
 
 <style>
   .composer { position: fixed; right: 20px; bottom: 20px; z-index: 40; display: flex; flex-direction: column; width: min(660px, calc(100% - 40px)); height: min(600px, calc(100% - 40px)); border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); outline: 0; animation: pop 200ms var(--ease) backwards; }
+  .composer.small { display: none; }
+  .colors { position: relative; display: flex; gap: 2px; }
+  .swatches { position: absolute; bottom: 38px; left: 0; z-index: 6; display: flex; gap: 6px; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2); box-shadow: var(--shadow); }
+  .swatches button { width: 24px; height: 24px; padding: 0; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); cursor: pointer; }
+  .swatches .none { background: linear-gradient(135deg, transparent 47%, var(--danger) 47% 53%, transparent 53%) !important; }
   .composer.big { left: 50%; right: auto; top: 24px; bottom: 24px; width: min(980px, calc(100% - 48px)); height: auto; translate: -50%; }
   .composer.dropping { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
   header { display: flex; align-items: center; gap: 6px; flex: none; height: 46px; padding: 0 8px 0 18px; border-bottom: 1px solid var(--border); }
@@ -213,6 +289,8 @@
   .editor { flex: 1; min-height: 80px; padding: 16px 18px; overflow-y: auto; outline: 0; font-size: 14.5px; line-height: 1.6; overflow-wrap: anywhere; }
   .editor :global(p) { margin: 0 0 6px; }
   .editor :global(a) { color: var(--accent-text); }
+  /* Le destinataire lit sur fond blanc ; ici, un surlignage pâle exige un texte sombre. */
+  .editor :global([style*='background-color: rgb']:not([style*=' color'])) { color: #1a1a1f; }
   .editor :global(img) { max-width: 100%; }
   .editor :global(blockquote) { margin: 10px 0; padding-left: 14px; border-left: 2px solid var(--border-strong); color: var(--text-muted); }
   ul { display: flex; flex-wrap: wrap; gap: 6px; flex: none; max-height: 90px; margin: 0; padding: 8px 18px; overflow-y: auto; border-top: 1px solid var(--line); list-style: none; }

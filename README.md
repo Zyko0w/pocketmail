@@ -1,13 +1,15 @@
 # Pocket Mail
 
-Client mail pour Windows et Android, léger et rapide, avec un cœur commun en Rust. Toutes vos boîtes au même endroit, **sans copier aucun mail sur l’appareil**.
+Client mail pour Windows et Android, léger et rapide, avec un cœur commun en Rust. Toutes vos boîtes au même endroit, **sans entasser vos mails sur l’appareil**.
 
 - **Gmail, Outlook, Yahoo, iCloud, Orange, Free, SFR…** et toute boîte IMAP. Serveurs trouvés automatiquement.
-- **Rien sur le disque** : les mails viennent du serveur et restent dans un cache en mémoire vive, vidé à la fermeture. Seuls sont enregistrés les comptes et réglages ; les mots de passe vont dans le coffre du système (Windows ou Android).
+- **Jamais des gigas de mails** : ils restent sur le serveur. Seuls les derniers sont gardés sur l’appareil, chiffrés, pour les relire tout de suite et sans réseau ; ils s’effacent d’eux-mêmes (7 jours et 200 Mo par défaut, réglable jusqu’à « jamais »).
 - **Boîte unifiée**, conversations, recherche (`de:zoe avec:pj est:non-lu`, expressions régulières), étiquettes, règles de tri, brouillons sur le serveur, annulation d'envoi, notifications, zone de notification.
+- **Votre temps** : « me le rappeler plus tard », envoi programmé, annulation d'un archivage ou d'une suppression.
+- **Ménage** : qui remplit votre boîte, désabonnement en un clic, suppression groupée.
 - **IA** : serveur MCP intégré pour que Claude (ou une autre IA) trie vos mails, avec des permissions que vous choisissez. Désactivé par défaut.
 - **Changer d’appareil** : un fichier chiffré à importer, que l’application peut vous envoyer par mail.
-- **Vie privée** : images distantes bloquées, mails affichés sans aucun script, alerte sur les liens trompeurs et les expéditeurs usurpés. Aucune télémétrie.
+- **Vie privée** : images distantes bloquées, mails affichés sans aucun script, alerte sur les liens trompeurs, les expéditeurs usurpés et ceux qui imitent un contact, liens débarrassés du pistage. Aucune télémétrie.
 
 ## Installer
 
@@ -30,7 +32,7 @@ Pièces jointes : 25 Mo au total par message envoyé, parfois moins selon le fou
 
 Clic droit sur un mail ou un dossier (appui long sur Android) : toutes ses actions.
 
-`Ctrl K` aller à · `Ctrl A` tout sélectionner · `J`/`K` parcourir · `E` archiver · `M` déplacer · `Suppr` supprimer · `S` suivre · `U` lu/non lu · `!` indésirable · `R` répondre · `A` à tous · `F` transférer · `C` écrire · `Ctrl Entrée` envoyer · `/` rechercher
+`Ctrl K` aller à · `Ctrl A` tout sélectionner · `J`/`K` parcourir · `E` archiver · `M` déplacer · `H` plus tard · `Ctrl P` imprimer · `Suppr` supprimer · `S` suivre · `U` lu/non lu · `!` indésirable · `R` répondre · `A` à tous · `F` transférer · `C` écrire · `Ctrl Entrée` envoyer · `/` rechercher
 
 ## Développer
 

@@ -3,7 +3,7 @@
   import Icon from './lib/Icon.svelte'
   import type { Row } from './lib/api'
   import { key, shortDate, threads, who } from './lib/format'
-  import { store, tagOf } from './lib/store.svelte'
+  import { folderName, store, tagOf } from './lib/store.svelte'
 
   const expanded = new SvelteSet<string>()
   let top = $state(0)
@@ -26,6 +26,7 @@
     })
   })
   // Seules les lignes visibles existent dans la page : la fluidité ne dépend pas du nombre de mails.
+  $effect(() => { store.order = lines.map((l) => l.row) })
   const from = $derived(Math.max(0, Math.floor(top / H) - 6))
   const shown = $derived(lines.slice(from, from + Math.ceil(height / H) + 12))
   const several = $derived(store.accounts.length > 1 && store.view.kind === 'role')
@@ -51,6 +52,12 @@
     else if ((i + 1) * H > box.scrollTop + box.clientHeight) box.scrollTop = (i + 1) * H - box.clientHeight
   })
 
+  /** En cherchant partout, le dossier d'origine évite de chercher où est rangé le mail. */
+  const place = (r: Row): string => {
+    if (!store.search || !store.everywhere || r.folder === 'INBOX') return ''
+    const f = store.folders.get(r.account)?.find((x) => x.path === r.folder)
+    return f && f.role !== 'all' ? folderName(f) : ''
+  }
   const people = (r: Row): string => outgoing ? (r.to.map(who).join(', ') || 'Sans destinataire') : who(r.from)
 
   /** Une conversation repliée agit comme un tout. */
@@ -99,6 +106,7 @@
         { name: seen ? 'Marquer comme non lu' : 'Marquer comme lu', icon: seen ? 'envelope' : 'envelopeOpen', run: () => store.mark(list, 'seen', !seen) },
         { name: flagged ? 'Ne plus suivre' : 'Suivre', icon: flagged ? 'starFill' : 'star', run: () => store.mark(list, 'flagged', !flagged) },
         away ? { name: 'Remettre en réception', icon: 'tray', run: () => store.toRole(list, 'inbox') } : { name: 'Archiver', icon: 'archive', run: () => store.toRole(list, 'archive') },
+        { name: 'Me le rappeler plus tard…', icon: 'clock', run: () => store.snooze(list, e.clientX, e.clientY) },
         { name: 'Déplacer vers…', icon: 'folderMove', run: () => { pick(); store.palette = 'move' } },
         { name: 'Indésirable', icon: 'spam', run: () => store.toRole(list, 'junk') },
         { name: 'Tout sélectionner', icon: 'selectAll', run: () => store.selectAll() },
@@ -124,7 +132,7 @@
       <span class="sr-only">Rechercher</span>
       <Icon name="search" />
       <input id="search" class="input" type="search" autocomplete="off" spellcheck="false" placeholder="Rechercher… ou de:zoe avec:pj" bind:value={store.search}
-        title={'de:  à:  objet:  corps:  depuis:2026-01-31  avant:  est:non-lu  est:suivi  avec:pj  regex:'}
+        title={'de:  à:  objet:  corps:  depuis:2026-01-31  avant:  tag:travail  est:non-lu  est:suivi  avec:pj  regex:'}
         oninput={() => { if (!store.search) void store.refresh() }} onkeydown={(e) => { if (e.key === 'Escape') { store.search = ''; void store.refresh(); e.currentTarget.blur() } }} />
     </label>
     <div class="line2">
@@ -135,6 +143,12 @@
         <button type="button" aria-pressed={store.filter === id} onclick={() => { store.filter = id; void store.refresh() }}>{name}</button>
       {/each}
     </div>
+    {#if store.search}
+      <div class="segmented scope" role="group" aria-label="Où chercher">
+        <button type="button" aria-pressed={store.everywhere} onclick={() => { store.everywhere = true; void store.refresh() }}>Partout</button>
+        <button type="button" aria-pressed={!store.everywhere} onclick={() => { store.everywhere = false; void store.refresh() }}>Ici</button>
+      </div>
+    {/if}
     </div>
   </form>
 
@@ -142,6 +156,7 @@
     <div class="bulk">
       <b>{store.picked.size} sélectionnés</b>
       <button type="button" class="icon-btn" title="Archiver (E)" aria-label="Archiver" onclick={() => store.toRole(store.targets, 'archive')}><Icon name="archive" /></button>
+      <button type="button" class="icon-btn" title="Me le rappeler plus tard (H)" aria-label="Me le rappeler plus tard" onclick={(e) => store.snooze(store.targets, e.clientX, e.clientY + 12)}><Icon name="clock" /></button>
       <button type="button" class="icon-btn" title="Déplacer (M)" aria-label="Déplacer" onclick={() => { store.palette = 'move' }}><Icon name="folderMove" /></button>
       <button type="button" class="icon-btn" title="Lu / non lu (U)" aria-label={allSeen ? 'Marquer non lus' : 'Marquer lus'} onclick={() => store.mark(store.targets, 'seen', !allSeen)}><Icon name={allSeen ? 'envelope' : 'envelopeOpen'} /></button>
       <button type="button" class="icon-btn danger" title="Supprimer (Suppr)" aria-label="Supprimer" onclick={() => store.trash(store.targets)}><Icon name="trash" /></button>
@@ -185,7 +200,7 @@
           <time class="date">{shortDate(r.date)}</time>
           <span class="subject truncate">
             {#each r.tags as t (t)}<i class="tag" style:background={tagOf(t).color} title={tagOf(t).name}></i>{/each}
-            {r.subject || '(sans objet)'}
+            {#if place(r)}<em>{place(r)}</em>{/if}{r.subject || '(sans objet)'}
           </span>
           <span class="flags">
             {#if r.answered}<Icon name="reply" size={13} />{/if}
@@ -211,6 +226,8 @@
   .search > :global(.icon) { position: absolute; left: 11px; top: 10px; color: var(--text-dim); pointer-events: none; }
   .search .input { padding-left: 34px; }
   .line2 { display: flex; align-items: center; gap: 12px; }
+  .scope { margin-left: auto; }
+  .subject em { margin-right: 6px; padding: 0 6px; border-radius: 999px; background: var(--surface-3); color: var(--text-muted); font-size: 11px; font-style: normal; }
   .box { flex: none; width: 16px; height: 16px; margin: 0 0 0 1px; accent-color: var(--accent); cursor: pointer; }
   .box:disabled { opacity: 0.35; cursor: default; }
   .pick { position: absolute; left: 14px; top: 50%; margin: 0; translate: 0 -50%; opacity: 0; }

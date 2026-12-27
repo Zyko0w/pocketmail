@@ -60,6 +60,17 @@ class LiveTest {
         return l.localPort
     }
 
+    /** Dépose un message par une autre connexion, comme le ferait le serveur de réception. */
+    private fun deliver(subject: String) = java.net.Socket("127.0.0.1", 11143).use { c ->
+        val lines = c.getInputStream().bufferedReader()
+        fun say(t: String) { c.getOutputStream().apply { write(t.toByteArray()); flush() } }
+        fun await(start: String) { while (true) { val l = checkNotNull(lines.readLine()); if (l.startsWith(start)) return } }
+        val raw = "From: Zoe <zoe@x.fr>\r\nTo: bob@test.fr\r\nSubject: $subject\r\nMessage-ID: <${System.nanoTime()}@x.fr>\r\n\r\ncorps\r\n"
+        say("a LOGIN bob@test.fr secret-b\r\n"); await("a OK")
+        say("b APPEND INBOX {${raw.length}}\r\n"); await("+")
+        say("$raw\r\n"); await("b OK")
+    }
+
     private fun until(what: () -> Boolean) {
         val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
         while (!what()) { check(System.nanoTime() < end) { "délai dépassé" }; ShadowLooper.idleMainLooper(); Thread.sleep(10) }
@@ -98,12 +109,14 @@ class LiveTest {
         assertTrue(m.text, m.text.contains("Bonjour <b>"))
         assertArrayEquals(data, runBlocking { api.raw("attachment") { arg("message", saved); arg("part", m.attachments.single().part) } })
 
-        // Surveillance : le message non lu déplacé dans la réception est annoncé.
+        // Surveillance : un message reçu est annoncé, pas celui que l'on remet soi-même en réception.
         runBlocking { api.raw("watch") { arg("on", true) } }
         until { events.any { it.type == "status" && it.online } }
         runBlocking { api.raw("mark") { arg("messages", listOf(saved)); arg("flag", "seen"); arg("on", false) } }
         runBlocking { api.raw("move") { arg("messages", listOf(saved)); arg("folder", "INBOX") } }
-        until { events.any { e -> e.rows.any { it.subject == mark } } }
+        deliver("Reçu $mark".filter { it.code < 128 })
+        until { events.any { e -> e.rows.any { it.subject.startsWith("Reu Kotlin") } } }
+        assertTrue(events.none { e -> e.rows.any { it.subject == mark } })
         s.refresh()
         until { !s.loading && s.rows.any { it.subject == mark } }
         val row = s.rows.first { it.subject == mark }

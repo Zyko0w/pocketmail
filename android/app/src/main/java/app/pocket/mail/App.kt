@@ -55,6 +55,14 @@ class App : Application() {
     /** Relève en arrière-plan : une connexion brève par compte, puis plus rien. */
     suspend fun check() {
         val config: Config = api.ask("bootstrap")
+        // Échéances passées : la relève périodique peut les servir avec un quart d'heure de retard.
+        if (config.later.isNotEmpty()) runCatching {
+            for (d in api.ask<List<Due>>("run_due")) {
+                val a = config.accounts.find { it.id == d.item.account } ?: continue
+                if (d.error != null) tell(d.item.id.hashCode(), a, if (d.item.kind == "send") "Envoi programmé impossible" else "Rappel impossible", "${d.item.title}. ${d.error}", null)
+                else if (d.row != null) tell(d.item.id.hashCode(), a, "Rappel", d.row.title, d.row)
+            }
+        }
         for (a in config.accounts.filter { it.enabled && !it.needsAuth }) runCatching {
             if (!tops.contains(a.id)) {
                 val page: Page = api.ask("list") { arg("sources", listOf(Source(a.id, "INBOX"))); arg("limit", 1) }
@@ -70,20 +78,36 @@ class App : Application() {
 
     private fun notify(a: Account, rows: List<Row>) {
         if (rows.isEmpty()) return
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        if (rows.size == 1) return tell(a.id.hashCode(), a, rows[0].from.who, rows[0].title, rows[0])
+        val open = opening(a.id.hashCode(), null)
         val style = Notification.InboxStyle().setSummaryText(a.title)
         rows.take(6).forEach { style.addLine("${it.from.who} : ${it.title}") }
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notify).setColor(getColor(R.color.brand))
-            .setContentTitle(if (rows.size == 1) rows[0].from.who else "${rows.size} nouveaux messages")
-            .setContentText(if (rows.size == 1) rows[0].title else rows.take(3).joinToString { it.from.who })
+            .setContentTitle("${rows.size} nouveaux messages")
+            .setContentText(rows.take(3).joinToString { it.from.who })
             .setStyle(style).setContentIntent(open).setAutoCancel(true).setNumber(rows.size)
             // Écran verrouillé : ni expéditeur ni objet.
             .setVisibility(Notification.VISIBILITY_PRIVATE).build()
         getSystemService(NotificationManager::class.java).notify(a.id.hashCode(), n)
     }
 
+    /** Toucher la notification ouvre ce message, sinon la liste. */
+    private fun opening(id: Int, row: Row?): PendingIntent {
+        val i = Intent(this, MainActivity::class.java)
+        if (row != null) i.putExtra(OPEN, json.encodeToString(row))
+        return PendingIntent.getActivity(this, id, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    private fun tell(id: Int, a: Account, title: String, text: String, row: Row?) {
+        val n = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notify).setColor(getColor(R.color.brand))
+            .setContentTitle(title).setContentText(text).setSubText(a.title).setContentIntent(opening(id, row)).setAutoCancel(true)
+            .setVisibility(Notification.VISIBILITY_PRIVATE).build()
+        getSystemService(NotificationManager::class.java).notify(id, n)
+    }
+
     companion object {
+        const val OPEN = "message"
         private const val CHANNEL = "mails"
         const val QUIET = "work"
     }

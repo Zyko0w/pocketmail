@@ -9,6 +9,8 @@ use async_imap::{
 use base64::{Engine, prelude::BASE64_STANDARD};
 use mail_parser::{Address, HeaderValue, Message, MessageParser, MessagePart, MimeHeaders};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     model::{Attachment, MessageView, Person, Row, Source, Unsubscribe},
     sanitize,
@@ -150,9 +152,12 @@ pub fn row(f: &Fetch, source: &Source) -> Option<Row> {
 }
 
 /// Message décodé, tel que conservé dans le cache mémoire.
+#[derive(Serialize, Deserialize)]
 pub struct Loaded {
     pub row: Row,
     reply_to: Vec<Person>,
+    #[serde(default)]
+    bcc: Vec<Person>,
     html: Option<String>,
     text: String,
     cids: HashMap<String, String>,
@@ -160,10 +165,43 @@ pub struct Loaded {
     unsubscribe: Option<Unsubscribe>,
     dmarc: Option<String>,
     /// Présent si le message a été téléchargé en entier.
+    #[serde(skip)]
     raw: Option<Vec<u8>>,
 }
 
 impl Loaded {
+    /// Pour la réserve locale : le message brut s'il est là, sinon sa version décodée.
+    pub fn pack(&self) -> Option<Vec<u8>> {
+        let (kind, head, body) = match &self.raw {
+            Some(raw) => (0u8, serde_json::to_vec(&self.row).ok()?, raw.as_slice()),
+            None => (1, serde_json::to_vec(self).ok()?, &[][..]),
+        };
+        let mut out = vec![kind];
+        out.extend(u32::try_from(head.len()).ok()?.to_le_bytes());
+        out.extend(head);
+        out.extend(body);
+        Some(out)
+    }
+
+    pub fn unpack(data: &[u8]) -> Option<Self> {
+        let (kind, rest) = data.split_first()?;
+        let (len, rest) = rest.split_at_checked(4)?;
+        let len = u32::from_le_bytes(len.try_into().ok()?) as usize;
+        let (head, body) = rest.split_at_checked(len)?;
+        match kind {
+            0 => full(serde_json::from_slice(head).ok()?, body.to_vec()),
+            _ => serde_json::from_slice(head).ok(),
+        }
+    }
+
+    /// Texte du message, pour les règles.
+    pub fn plain(&self) -> String {
+        match &self.html {
+            Some(h) if self.text.trim().is_empty() => sanitize::to_text(h),
+            _ => self.text.clone(),
+        }
+    }
+
     pub fn weight(&self) -> usize {
         self.html.as_ref().map_or(0, String::len)
             + self.text.len()
@@ -190,6 +228,8 @@ impl Loaded {
             attachments: self.attachments.clone(),
             unsubscribe: self.unsubscribe.clone(),
             dmarc: self.dmarc.clone(),
+            bcc: self.bcc.clone(),
+            lookalike: None,
         }
     }
 
@@ -209,6 +249,7 @@ impl Loaded {
         Self {
             row,
             reply_to: people(headers.reply_to()),
+            bcc: people(headers.bcc()),
             html: None,
             text: String::new(),
             cids: HashMap::new(),
@@ -487,6 +528,9 @@ fn unsubscribe(m: &Message<'_>) -> Option<Unsubscribe> {
             out.mailto = Some(item.into());
         }
     }
+    out.one_click = out.url.is_some()
+        && m.header_raw("List-Unsubscribe-Post")
+            .is_some_and(|v| v.to_ascii_lowercase().contains("one-click"));
     (out.url.is_some() || out.mailto.is_some()).then_some(out)
 }
 

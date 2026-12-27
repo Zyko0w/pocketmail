@@ -1,4 +1,4 @@
-import type { Draft, MessageView, Person, Query, Row } from './api'
+import type { Draft, MessageView, Person, Query, Row, Tag } from './api'
 
 const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' })
@@ -39,8 +39,10 @@ export function parsePeople (text: string): Person[] {
 }
 export const validEmail = (e: string): boolean => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>.]+$/.test(e)
 
+const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+
 /** Recherche en une ligne : « de:zoe objet:"devis été" non:lu a:pj facture ». */
-export function parseSearch (input: string): Query {
+export function parseSearch (input: string, tags: Tag[] = []): Query {
   const q: Query = {}
   const words: string[] = []
   const keys: Record<string, keyof Query> = {
@@ -57,9 +59,26 @@ export function parseSearch (input: string): Query {
     else if (k && k in keys && value) Object.assign(q, { [keys[k] as string]: value })
     else words.push(name ? whole.replaceAll('"', '') : value)
   }
+  // Une étiquette se cherche par son nom ; le serveur, lui, ne connaît que son mot-clé.
+  if (q.tag) q.tag = tags.find((t) => fold(t.name) === fold(q.tag ?? ''))?.id ?? q.tag
   if (words.length) q.text = words.join(' ')
   return q
 }
+
+/** Dates proposées pour « me le rappeler » et l'envoi programmé, toujours à venir. */
+export function moments (now = new Date()): { name: string, at: Date }[] {
+  const on = (days: number, hour: number): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour)
+  const toMonday = (8 - now.getDay()) % 7 || 7
+  return [
+    { name: 'Dans 3 heures', at: new Date(now.getTime() + 3 * 3_600_000) },
+    { name: 'Ce soir', at: on(0, 18) },
+    { name: 'Demain matin', at: on(1, 8) },
+    { name: 'Lundi matin', at: on(toMonday, 8) },
+    { name: 'Dans une semaine', at: on(7, 8) }
+  ].filter((m, i, all) => m.at.getTime() > now.getTime() + 1_800_000 && all.findIndex((x) => x.at.getTime() === m.at.getTime()) === i)
+}
+export const soonDate = (secs: number): string =>
+  new Intl.DateTimeFormat('fr', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(secs * 1000))
 
 export interface Thread { id: string, rows: Row[] }
 

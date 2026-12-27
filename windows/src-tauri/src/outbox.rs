@@ -9,12 +9,18 @@ use std::{
 use pocketmail_core::{
     Error,
     compose::{Draft, File},
+    model::MsgRef,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::oneshot;
 
-use crate::commands::Service;
+use crate::{
+    commands::Service,
+    desktop::{self, Pending},
+    files::Files,
+    notify,
+};
 
 enum Order {
     Cancel,
@@ -25,6 +31,8 @@ enum Order {
 pub struct Outbox {
     waiting: Mutex<HashMap<String, oneshot::Sender<Order>>>,
     sending: std::sync::atomic::AtomicUsize,
+    /// Un message n'est ni parti ni enregistré en brouillon.
+    stuck: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Serialize)]
@@ -34,6 +42,8 @@ struct Outcome {
     warning: Option<String>,
     error: Option<Failure>,
     account: String,
+    /// Copie gardée dans les brouillons après un échec.
+    saved: Option<MsgRef>,
 }
 
 #[derive(Clone, Serialize)]
@@ -47,7 +57,15 @@ impl Outbox {
         self.waiting.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn queue(&self, app: &AppHandle, id: String, draft: Draft, files: Vec<File>, delay: u32) {
+    pub fn queue(
+        &self,
+        app: &AppHandle,
+        id: String,
+        draft: Draft,
+        files: Vec<File>,
+        ids: Vec<String>,
+        delay: u32,
+    ) {
         use std::sync::atomic::Ordering::SeqCst;
         let (tx, rx) = oneshot::channel();
         self.lock().insert(id.clone(), tx);
@@ -69,6 +87,11 @@ impl Outbox {
                         }),
                     ),
                 };
+                let mut saved = None;
+                if let Some(e) = &error {
+                    saved = rescue(&app, &draft, &ids, &e.message).await;
+                    outbox.stuck.fetch_or(saved.is_none(), SeqCst);
+                }
                 let _ = app.emit(
                     "sent",
                     Outcome {
@@ -76,6 +99,7 @@ impl Outbox {
                         warning,
                         error,
                         account: draft.account,
+                        saved,
                     },
                 );
             }
@@ -90,8 +114,10 @@ impl Outbox {
             .is_some_and(|tx| tx.send(Order::Cancel).is_ok())
     }
 
-    /// Envoie tout de suite ce qui attend, puis attend la fin des envois (90 s au plus).
-    pub async fn flush(&self) {
+    /// Envoie tout de suite ce qui attend, puis attend la fin des envois (90 s au plus). Faux si
+    /// un message serait perdu en quittant.
+    pub async fn flush(&self) -> bool {
+        self.stuck.store(false, std::sync::atomic::Ordering::SeqCst);
         for (_, tx) in self.lock().drain() {
             let _ = tx.send(Order::Now);
         }
@@ -101,5 +127,39 @@ impl Outbox {
         {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
+        !self.stuck.load(std::sync::atomic::Ordering::SeqCst)
     }
+}
+
+/// Un envoi a échoué : copie dans les brouillons, puis alerte. Sans fenêtre visible, la page ne
+/// pourrait rien dire ; le message l'attend à sa prochaine ouverture.
+async fn rescue(app: &AppHandle, draft: &Draft, ids: &[String], why: &str) -> Option<MsgRef> {
+    let files = app.state::<Files>();
+    let saved = match files.read(ids).await {
+        Ok(data) => app.state::<Service>().save_draft(draft, data).await.ok(),
+        Err(_) => None,
+    };
+    let window = app.get_webview_window("main");
+    let seen = window
+        .as_ref()
+        .is_some_and(|w| w.is_visible().unwrap_or(false));
+    if !seen {
+        let end = if saved.is_some() {
+            "Une copie est dans vos brouillons."
+        } else {
+            "Ouvrez Pocket Mail pour ne pas le perdre."
+        };
+        notify::show(app, "Message non envoyé", &format!("{why} {end}"), None);
+    }
+    if window.is_none() {
+        let mut draft = Box::new(draft.clone());
+        draft.draft = saved.clone().or(draft.draft);
+        let pending = Pending::Failed {
+            draft,
+            files: files.picked(ids),
+            message: why.into(),
+        };
+        desktop::later(app, pending);
+    }
+    saved
 }

@@ -3,6 +3,7 @@
 mod commands;
 mod desktop;
 mod files;
+mod notify;
 mod outbox;
 
 use std::{path::PathBuf, sync::Arc};
@@ -22,8 +23,20 @@ fn config_path() -> PathBuf {
         .join("config.json")
 }
 
-fn open_service() -> Result<Arc<MailService>> {
-    MailService::open(config_path(), Arc::new(SystemStore)).map(Arc::new)
+/// Dossier propre à cette machine : `APPDATA` pourrait être recopié d'un PC à l'autre.
+fn store_path() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache"))
+    };
+    base.unwrap_or_else(std::env::temp_dir)
+        .join("PocketMail")
+        .join("mails")
+}
+
+fn open_service() -> Result<MailService> {
+    MailService::open(config_path(), Arc::new(SystemStore))
 }
 
 /// Mode sans fenêtre, lancé par Claude ou une autre IA.
@@ -32,7 +45,7 @@ fn run_mcp() -> Result<()> {
         .worker_threads(2)
         .enable_all()
         .build()?;
-    runtime.block_on(mcp::serve_stdio(open_service()?))
+    runtime.block_on(mcp::serve_stdio(Arc::new(open_service()?)))
 }
 
 fn main() {
@@ -44,7 +57,8 @@ fn main() {
         return;
     }
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            desktop::arguments(app, &args);
             desktop::show(app)
         }))
         .plugin(tauri_plugin_autostart::init(
@@ -52,15 +66,17 @@ fn main() {
             Some(vec!["--tray"]),
         ))
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
-            app.manage(open_service()?);
+            files::clear_opened();
+            app.manage(Arc::new(open_service()?.with_store(store_path())));
             app.manage(files::Files::default());
             app.manage(outbox::Outbox::default());
             app.manage(desktop::Desktop::default());
             desktop::tray(app.handle())?;
             desktop::watch_all(app.handle());
+            desktop::clock(app.handle());
+            desktop::arguments(app.handle(), &std::env::args().collect::<Vec<_>>());
             if !std::env::args().any(|a| a == "--tray") {
                 desktop::show(app.handle());
             }

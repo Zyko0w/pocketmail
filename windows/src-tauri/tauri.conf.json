@@ -29,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'self'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'self'",
       "dangerousDisableAssetCspModification": ["style-src"]
     }
   },
@@ -40,6 +40,6 @@
     "category": "Productivity",
     "shortDescription": "Client mail léger, avec tri par IA",
     "copyright": "Nans",
-    "windows": { "nsis": { "languages": ["French"], "installMode": "currentUser" } }
+    "windows": { "nsis": { "languages": ["French"], "installMode": "currentUser", "installerHooks": "installer/hooks.nsh" } }
   }
 }

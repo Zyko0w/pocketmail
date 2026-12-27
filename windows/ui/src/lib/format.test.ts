@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MessageView, Row } from './api'
-import { parsePeople, parseSearch, replyDraft, threads, validEmail } from './format'
+import { moments, parsePeople, parseSearch, replyDraft, threads, validEmail } from './format'
 
 const row = (uid: number, messageId: string, references: string[] = []): Row => ({
   account: 'a', folder: 'INBOX', uid, messageId, references, from: { name: 'Zoé', email: 'zoe@x.fr' }, to: [], cc: [],
@@ -8,7 +8,7 @@ const row = (uid: number, messageId: string, references: string[] = []): Row => 
 })
 const view = (over: Partial<MessageView> = {}): MessageView => ({
   ...row(1, 'm1', ['m0']), to: [{ name: '', email: 'Moi@x.fr' }, { name: 'Léo', email: 'leo@x.fr' }], replyTo: [], html: null,
-  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, ...over
+  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, bcc: [], lookalike: null, ...over
 })
 
 describe('conversations', () => {
@@ -28,6 +28,10 @@ describe('recherche', () => {
     expect(parseSearch('de:zoe objet:"devis été" est:non-lu avec:pj facture mai'))
       .toEqual({ from: 'zoe', subject: 'devis été', unread: true, attachments: true, text: 'facture mai' })
   })
+  it('traduit le nom d’une étiquette en mot-clé', () => {
+    const tags = [{ id: '$label4', name: 'À faire', color: '' }]
+    expect([parseSearch('tag:"a faire"', tags).tag, parseSearch('tag:perso', tags).tag]).toEqual(['$label4', 'perso'])
+  })
   it('laisse intact un mot avec deux-points inconnus', () => {
     expect(parseSearch('http://x.fr')).toEqual({ text: 'http://x.fr' })
   })
@@ -39,6 +43,15 @@ describe('adresses', () => {
   })
   it('refuse une adresse incomplète', () => {
     expect(['a@b', 'a b@c.fr', '@c.fr'].some(validEmail)).toBe(false)
+  })
+})
+
+describe('dates proposées', () => {
+  it('ne propose ni le passé ni deux fois la même', () => {
+    const night = new Date(2026, 11, 27, 22, 0) // dimanche soir
+    const list = moments(night)
+    expect(list.map((m) => m.name)).toEqual(['Dans 3 heures', 'Demain matin', 'Dans une semaine'])
+    expect(list.every((m) => m.at > night)).toBe(true)
   })
 })
 

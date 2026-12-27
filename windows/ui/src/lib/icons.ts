@@ -3,6 +3,13 @@ import archive from '@phosphor-icons/core/regular/archive.svg?raw'
 import arrowClockwise from '@phosphor-icons/core/regular/arrow-clockwise.svg?raw'
 import arrowsDownUp from '@phosphor-icons/core/regular/swap.svg?raw'
 import bell from '@phosphor-icons/core/regular/bell.svg?raw'
+import broom from '@phosphor-icons/core/regular/broom.svg?raw'
+import clock from '@phosphor-icons/core/regular/clock.svg?raw'
+import eye from '@phosphor-icons/core/regular/eye.svg?raw'
+import highlighter from '@phosphor-icons/core/regular/highlighter-circle.svg?raw'
+import minus from '@phosphor-icons/core/regular/minus.svg?raw'
+import palette from '@phosphor-icons/core/regular/palette.svg?raw'
+import printer from '@phosphor-icons/core/regular/printer.svg?raw'
 import caretDown from '@phosphor-icons/core/regular/caret-down.svg?raw'
 import caretRight from '@phosphor-icons/core/regular/caret-right.svg?raw'
 import check from '@phosphor-icons/core/regular/check.svg?raw'
@@ -47,7 +54,7 @@ import warning from '@phosphor-icons/core/regular/warning.svg?raw'
 import x from '@phosphor-icons/core/regular/x.svg?raw'
 
 export const icons = {
-  archive, arrowClockwise, arrowsDownUp, bell, caretDown, caretRight, check, checks, copy, dots, download, envelope, envelopeOpen, file,
+  broom, clock, eye, highlighter, minus, palette, printer, archive, arrowClockwise, arrowsDownUp, bell, caretDown, caretRight, check, checks, copy, dots, download, envelope, envelopeOpen, file,
   folder, folderMove, forward, funnel, gear, image, info, link, list, moon, paperPlane, paperclip, pencil, plus, quotes, reply,
   replyAll, robot, search, selectAll, spam, star, starFill, tag, textB, textI, textU, trash, tray, user, warning, x
 }

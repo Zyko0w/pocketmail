@@ -21,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,11 +62,27 @@ fun SettingsScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding()
                 Segments(listOf("0" to "Non", "5" to "5 s", "10" to "10 s", "30" to "30 s"), "${v.undoSendSecs}") { n -> s.settings { it.copy(undoSendSecs = n.toInt()) } }
             }
         }
+        Panel("Derniers mails sur ce téléphone") {
+            var used by remember { mutableStateOf(0L) }
+            LaunchedEffect(v.keepDays) { used = runCatching { s.api.ask<Long?>("store_usage") }.getOrNull() ?: 0 }
+            Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                Text("Garder", fontWeight = FontWeight.Medium)
+                Segments(listOf("0" to "Non", "3" to "3 j", "7" to "7 j", "30" to "30 j"), "${v.keepDays}") { n -> s.settings { it.copy(keepDays = n.toInt()) } }
+            }
+            Help("Pour les relire tout de suite, même sans réseau. Chiffrés, ${v.keepMb} Mo au plus, et effacés d’eux-mêmes passé ce délai. Utilisé : ${size(used)}.", Modifier.padding(16.dp, 0.dp, 16.dp, 10.dp))
+            if (v.keepDays > 0) Box(Modifier.padding(16.dp, 0.dp, 16.dp, 14.dp)) { Btn("Effacer maintenant", kind = Kind.Ghost) { s.run { s.api.raw("clear_store"); used = 0; s.say(Notice("Mails effacés de ce téléphone")) } } }
+        }
+        if (s.config.later.isNotEmpty()) Panel("En attente") {
+            for (l in s.config.later.sortedBy { it.at }) Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) { Text(l.title.ifBlank { "(sans objet)" }, fontWeight = FontWeight.Medium, maxLines = 1); Help("${if (l.kind == "send") "Départ" else "Retour"} ${soonDate(l.at)}") }
+                Btn(if (l.kind == "send") "Annuler l’envoi" else "Remettre", kind = Kind.Ghost) { s.cancelLater(l) }
+            }
+        }
         if (s.config.rules.isNotEmpty()) Panel("Règles de tri") {
             for (r in s.config.rules) Toggle(r.name, r.enabled) { on -> s.rules(s.config.rules.map { if (it.id == r.id) it.copy(enabled = on) else it }) }
             Help("Les règles se créent sur PC et arrivent ici avec l’import.", Modifier.padding(16.dp, 4.dp, 16.dp, 14.dp))
         }
-        Help("Pocket Mail 0.1.0. Aucun mail n’est enregistré sur ce téléphone.")
+        Help("Pocket Mail 0.1.0.${if (v.keepDays == 0) " Aucun mail n’est enregistré sur ce téléphone." else ""}")
     }
 }
 

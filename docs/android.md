@@ -19,7 +19,8 @@ Les comptes Google et Microsoft connectés par le navigateur demandent une nouve
 ## Différences avec le PC
 
 - Relève toutes les 15 minutes environ quand l'application est fermée (Android peut espacer davantage), immédiate quand elle est ouverte.
-- Les règles et l'accès des IA se configurent sur PC. Les règles importées s'appliquent aussi pendant la relève du téléphone.
+- « Me le rappeler plus tard » fonctionne ; application fermée, le mail revient à la relève suivante. L'envoi se programme sur PC.
+- Les règles, les étiquettes et l'accès des IA se configurent sur PC. Les règles importées s'appliquent aussi pendant la relève du téléphone.
 - L'éditeur écrit du texte simple ; le message cité garde sa mise en forme.
 
 ## Mettre à jour

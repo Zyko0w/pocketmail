@@ -210,6 +210,7 @@ fun ListScreen(s: State) {
 private fun Selection(s: State, move: () -> Unit) {
     val list = s.selection
     var menu by remember { mutableStateOf(false) }
+    var later by remember { mutableStateOf(false) }
     val seen = list.all { it.seen }
     Row(Modifier.fillMaxWidth().background(c.soft).heightIn(min = 60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Tap(Icons.x, "Annuler la sélection", tint = c.text) { s.picked.clear() }
@@ -220,9 +221,11 @@ private fun Selection(s: State, move: () -> Unit) {
         Tap(Icons.trash, "Supprimer", tint = c.bad) { s.trash(list) }
         Box {
             Tap(Icons.dots, "Plus d’actions", tint = c.text) { menu = true }
+            LaterMenu(later, { later = false }) { s.snooze(list, it) }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
                 val away = s.role in setOf("archive", "junk", "trash")
                 val flagged = list.all { it.flagged }
+                DropdownMenuItem({ Text("Me le rappeler plus tard…") }, { menu = false; later = true }, leadingIcon = { Ic(Icons.clock) })
                 DropdownMenuItem({ Text("Déplacer vers…") }, { menu = false; move() }, leadingIcon = { Ic(Icons.folderMove) })
                 DropdownMenuItem({ Text(if (flagged) "Ne plus suivre" else "Suivre") }, { menu = false; s.mark(list, "flagged", !flagged) }, leadingIcon = { Ic(Icons.star) })
                 if (away) DropdownMenuItem({ Text("Remettre en réception") }, { menu = false; s.toRole(list, "inbox") }, leadingIcon = { Ic(Icons.tray) })
@@ -230,6 +233,11 @@ private fun Selection(s: State, move: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+fun LaterMenu(open: Boolean, close: () -> Unit, pick: (Long) -> Unit) = DropdownMenu(open, close, containerColor = c.raised) {
+    for ((name, at) in moments()) DropdownMenuItem({ Column { Text(name); Help(soonDate(at)) } }, { close(); pick(at) }, leadingIcon = { Ic(Icons.clock) })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -282,7 +290,7 @@ private fun Mail(s: State, r: Row, members: List<Row>, count: Int, child: Boolea
                         Text(shortDate(r.date), color = if (unread) c.accentText else c.dim, fontFamily = Mono, fontSize = 11.5.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        r.tags.forEach { t -> Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(tag(t).second)) }
+                        r.tags.forEach { t -> Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(tint(s.tag(t).color))) }
                         Text(r.title, Modifier.weight(1f), color = if (unread) c.text else c.muted, fontSize = 14.sp, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (r.answered) Ic(Icons.reply, "Répondu", size = 14.dp, tint = c.dim)
                         if (r.hasAttachments) Ic(Icons.paperclip, "Pièce jointe", size = 14.dp, tint = c.dim)
@@ -294,6 +302,3 @@ private fun Mail(s: State, r: Row, members: List<Row>, count: Int, child: Boolea
         }
     }
 }
-
-val TAGS = linkedMapOf("\$label1" to ("Important" to Color(0xFFF87171)), "\$label2" to ("Travail" to Color(0xFFF5A83D)), "\$label3" to ("Personnel" to Color(0xFF3DDC97)), "\$label4" to ("À faire" to Color(0xFF7CC4F5)), "\$label5" to ("Plus tard" to Color(0xFFE07BF0)))
-fun tag(id: String) = TAGS[id] ?: (id to Color.Gray)

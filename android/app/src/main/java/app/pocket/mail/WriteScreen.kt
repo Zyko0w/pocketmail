@@ -87,7 +87,7 @@ fun State.resume(r: Row) {
     run {
         val m: Message = api.ask("message") { arg("message", r.ref); arg("images", false) }
         val files = m.attachments.filter { !it.inline }.map { Forwarded(r.ref, it.part, it.name, it.mime) }
-        open(Screen.Write(Draft(r.account, r.from.email, r.to, r.cc, subject = r.subject, inReplyTo = m.references.lastOrNull(), references = m.references, forwarded = files, draft = r.ref), m.text))
+        open(Screen.Write(Draft(r.account, r.from.email, r.to, r.cc, m.bcc, subject = r.subject, inReplyTo = m.references.lastOrNull(), references = m.references, forwarded = files, draft = r.ref), m.text))
     }
 }
 

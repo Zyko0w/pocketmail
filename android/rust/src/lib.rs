@@ -16,6 +16,7 @@ use pocketmail_core::{
     Error, MailService, Result,
     compose::{Draft, File},
     model::*,
+    privacy,
     rules::Rule,
     secrets::SecretStore,
     service::new_id,
@@ -254,10 +255,37 @@ impl Bridge {
             ),
             "suggest" => reply(s.suggest(&arg::<String>(&v, "text")?)),
             "arrivals" => {
-                let (top, rows) = s
-                    .arrivals(&arg::<String>(&v, "account")?, arg(&v, "after")?)
-                    .await?;
-                reply(json!({ "top": top, "rows": rows }))
+                let source = Source {
+                    account: arg(&v, "account")?,
+                    folder: "INBOX".into(),
+                };
+                let new = s.arrivals(&source, arg(&v, "after")?).await?;
+                reply(json!({ "top": new.top, "rows": new.rows, "problems": new.problems }))
+            }
+            "cached" => reply(s.cached(&arg::<Vec<Source>>(&v, "sources")?)),
+            "undo_move" => reply(s.undo_move(&arg::<Vec<Moved>>(&v, "moved")?).await?),
+            "conversation" => reply(s.conversation(&arg(&v, "message")?).await?),
+            "snooze" => reply(
+                s.snooze(&arg::<Vec<MsgRef>>(&v, "messages")?, arg(&v, "at")?)
+                    .await?,
+            ),
+            "schedule" => {
+                let at = arg(&v, "at")?;
+                let o: Outgoing = whole(v)?;
+                let files = self.attached(&o.files)?;
+                reply(s.schedule(&o.draft, files, at).await?)
+            }
+            "cancel_later" => reply(s.cancel_later(&arg::<String>(&v, "id")?).await?),
+            "run_due" => {
+                s.tidy();
+                reply(s.run_due().await)
+            }
+            "unsubscribe" => reply(s.unsubscribe(&arg(&v, "message")?).await?),
+            "clean_url" => reply(privacy::clean_url(&arg::<String>(&v, "url")?)),
+            "store_usage" => reply(s.store_usage()),
+            "clear_store" => {
+                s.clear_store();
+                reply(())
             }
             "add_file" => {
                 if blob.len() > MAX_FILES {
@@ -346,7 +374,8 @@ pub extern "system" fn Java_app_pocket_mail_Core_start<'l>(
                 .worker_threads(2)
                 .enable_all()
                 .build()?;
-            let service = Arc::new(MailService::open(path, host.clone())?);
+            let store = std::path::Path::new(&path).with_file_name("mails");
+            let service = Arc::new(MailService::open(path, host.clone())?.with_store(store));
             let _ = BRIDGE.set(Bridge {
                 runtime,
                 service,

@@ -9,7 +9,10 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use crate::{Error, MailService, Result, model::Row};
+use crate::{
+    Error, MailService, Result,
+    model::{Row, Source},
+};
 
 /// Les box coupent souvent une connexion muette après dix minutes.
 const IDLE: Duration = Duration::from_secs(9 * 60);
@@ -20,6 +23,8 @@ const POLL: Duration = Duration::from_secs(60);
 pub enum Event {
     /// Nouveaux messages non lus, après application des règles.
     Arrived { account: String, rows: Vec<Row> },
+    /// Une règle n'a pas pu s'appliquer ; la réception continue.
+    Problem { account: String, message: String },
     /// Le contenu de la boîte a changé (lecture ailleurs, suppression…).
     Changed { account: String },
     Status {
@@ -30,12 +35,19 @@ pub enum Event {
     },
 }
 
-/// Surveille un compte jusqu'à l'annulation de la tâche.
+/// Surveille la réception d'un compte jusqu'à l'annulation de la tâche.
 pub async fn watch(service: Arc<MailService>, account: String, tx: UnboundedSender<Event>) {
+    let folder = "INBOX".into();
+    watch_folder(service, Source { account, folder }, tx).await;
+}
+
+/// Surveille un dossier. Seule la réception renseigne l'état du compte.
+pub async fn watch_folder(service: Arc<MailService>, source: Source, tx: UnboundedSender<Event>) {
+    let main = source.folder.eq_ignore_ascii_case("INBOX");
     let mut wait = Duration::from_secs(2);
     let mut last: Option<u32> = None;
     loop {
-        let error = match session(&service, &account, &mut last, &tx, &mut wait).await {
+        let error = match session(&service, &source, &mut last, &tx, &mut wait).await {
             Ok(()) => continue,
             Err(e) => e,
         };
@@ -44,13 +56,17 @@ pub async fn watch(service: Arc<MailService>, account: String, tx: UnboundedSend
             Error::NeedsReauth | Error::Auth { .. } | Error::NotFound(_)
         );
         let status = Event::Status {
-            account: account.clone(),
+            account: source.account.clone(),
             online: false,
             code: Some(error.code().into()),
             message: Some(error.to_string()),
         };
         // Réessayer un mot de passe refusé ferait bloquer le compte par le fournisseur.
-        if tx.send(status).is_err() || fatal {
+        if (main && tx.send(status).is_err()) || tx.is_closed() || fatal {
+            return;
+        }
+        // Dossier surveillé renommé ou supprimé ailleurs.
+        if !main && matches!(error, Error::Server(_)) {
             return;
         }
         sleep(wait).await;
@@ -60,35 +76,55 @@ pub async fn watch(service: Arc<MailService>, account: String, tx: UnboundedSend
 
 async fn session(
     service: &MailService,
-    account: &str,
+    source: &Source,
     last: &mut Option<u32>,
     tx: &UnboundedSender<Event>,
     wait: &mut Duration,
 ) -> Result<()> {
+    let account = source.account.as_str();
+    let main = source.folder.eq_ignore_ascii_case("INBOX");
     let config = service.config.account(account)?;
     let mut conn = service.connect(&config).await?;
-    let m = conn.select("INBOX").await?;
+    let m = conn.select(&source.folder).await?;
     // Au démarrage, l'existant n'est pas « nouveau » ; après une coupure, on rattrape.
     let mut seen = *last.get_or_insert(m.uid_next.unwrap_or(1).saturating_sub(1));
     *wait = Duration::from_secs(2);
-    let _ = tx.send(Event::Status {
-        account: account.into(),
-        online: true,
-        code: None,
-        message: None,
-    });
+    if main {
+        let _ = tx.send(Event::Status {
+            account: account.into(),
+            online: true,
+            code: None,
+            message: None,
+        });
+    }
     let idle = conn.caps.idle;
     let mut session = conn.session;
+    let mut first = true;
     loop {
-        let (top, rows) = service.arrivals(account, seen).await?;
-        seen = top;
-        *last = Some(top);
-        let rows: Vec<Row> = rows.into_iter().filter(|r| !r.seen).collect();
+        let new = service.arrivals(source, seen).await?;
+        let fresh = !new.rows.is_empty();
+        seen = new.top;
+        *last = Some(seen);
+        for message in new.problems {
+            let _ = tx.send(Event::Problem {
+                account: account.into(),
+                message,
+            });
+        }
+        let rows: Vec<Row> = new.rows.into_iter().filter(|r| !r.seen).collect();
         if !rows.is_empty() {
             let _ = tx.send(Event::Arrived {
                 account: account.into(),
                 rows,
             });
+        }
+        if main && (fresh || first) {
+            // Facultatif : un échec ne doit pas interrompre la surveillance.
+            let _ = service.prefetch(account).await;
+            if first {
+                let _ = service.seed_contacts(account).await;
+            }
+            first = false;
         }
         if idle {
             let mut handle = session.idle();

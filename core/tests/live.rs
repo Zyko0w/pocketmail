@@ -398,6 +398,7 @@ async fn full_scenario() {
             value: "promo".into(),
         }],
         actions: vec![Action::MarkRead, Action::Move(promo.clone())],
+        stop: false,
     }])
     .unwrap();
     let (tx, mut rx) = mpsc::unbounded_channel();
@@ -560,4 +561,296 @@ async fn google_button_comes_first_once_registered() {
     let p = s.discover("moi@gmail.com").await.unwrap();
     assert_eq!(p.auth, [AuthKind::Google, AuthKind::Password]);
     assert_eq!(p.ready, [AuthKind::Google]);
+}
+
+/// Relais que l'on peut couper, pour simuler une panne de réseau.
+async fn relay() -> (u16, Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = l.local_addr().unwrap().port();
+    let up = Arc::new(AtomicBool::new(true));
+    let on = up.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut a, _) = l.accept().await.unwrap();
+            if !on.load(SeqCst) {
+                continue;
+            }
+            let on = on.clone();
+            tokio::spawn(async move {
+                let mut b = TcpStream::connect("127.0.0.1:11993").await.unwrap();
+                let cut = async {
+                    while on.load(SeqCst) {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                };
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut a, &mut b) => {}
+                    () = cut => {}
+                }
+            });
+        }
+    });
+    (port, up)
+}
+
+/// Annuler, reporter, programmer, relire hors ligne : tout ce qui survit à un déplacement.
+#[tokio::test(flavor = "multi_thread")]
+async fn time_and_place() {
+    use pocketmail_core::{later::now, rules::*};
+    if std::env::var_os("POCKETMAIL_LIVE").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = Arc::new(MemoryStore::default());
+    let open = || {
+        Arc::new(
+            MailService::open(dir.path().join("c.json"), secrets.clone())
+                .unwrap()
+                .with_store(dir.path().join("mails")),
+        )
+    };
+    let s = open();
+    let (smtp_port, outbox) = smtp().await;
+    let (port, up) = relay().await;
+    let add = async |user: &str, pass: &str, port| {
+        let a = account(user, smtp_port, port, Security::Tls);
+        s.add_password_account(a, pass.into()).await.unwrap()
+    };
+    let c = add("carole@test.fr", "secret-c", port).await;
+    let d = add("david@test.fr", "secret-d", 11993).await;
+    let put = async |subject: &str, minute| {
+        let m = mail("Zoé Blin <zoe@x.fr>", subject, minute, "corps");
+        deliver("carole@test.fr", "secret-c", &m).await;
+    };
+    let src = |a: &Account, folder: &str| Source {
+        account: a.id.clone(),
+        folder: folder.into(),
+    };
+    let inbox = src(&c, "INBOX");
+    let names = async |x: &Source| {
+        let p = list(&s, std::slice::from_ref(x), Query::default(), 60).await;
+        subjects(&p)
+            .into_iter()
+            .map(str::to_string)
+            .collect::<Vec<_>>()
+    };
+    let first = async || {
+        list(&s, std::slice::from_ref(&inbox), Query::default(), 60)
+            .await
+            .rows
+            .remove(0)
+    };
+    for i in 0..3 {
+        put(&format!("C{i}"), i).await;
+    }
+
+    // Annuler un déplacement : chaque message revient, et lui seul.
+    let archive = s.create_folder(&c.id, None, "Factures").await.unwrap();
+    let rows = list(&s, std::slice::from_ref(&inbox), Query::default(), 60)
+        .await
+        .rows;
+    let old = s.move_messages(&[at(&rows[2])], &archive).await.unwrap();
+    let moved = s
+        .move_messages(&[at(&rows[0]), at(&rows[1])], &archive)
+        .await
+        .unwrap();
+    assert!(names(&inbox).await.is_empty());
+    assert_eq!(s.undo_move(&moved).await.unwrap(), 2);
+    assert_eq!(names(&inbox).await, ["C2", "C1"]);
+    assert_eq!(names(&src(&c, &archive)).await, ["C0"]);
+    assert_eq!(s.undo_move(&old).await.unwrap(), 1);
+
+    // Renommer un dossier : la règle suit. Une règle cassée n'arrête pas la réception.
+    let rule = |id: &str, word: &str, to: &str| Rule {
+        id: id.into(),
+        name: id.into(),
+        enabled: true,
+        account: Some(c.id.clone()),
+        all: true,
+        conditions: vec![Condition {
+            field: Field::Subject,
+            op: Op::Contains,
+            value: word.into(),
+        }],
+        actions: vec![Action::Move(to.into())],
+        stop: false,
+    };
+    s.set_rules(vec![
+        rule("bonne", "facture", &archive),
+        rule("cassée", "perdu", "Disparu"),
+    ])
+    .unwrap();
+    s.rename_folder(&c.id, &archive, "Compta").await.unwrap();
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let task = tokio::spawn(watch(s.clone(), c.id.clone(), tx));
+    let next = async |rx: &mut mpsc::UnboundedReceiver<Event>| {
+        tokio::time::timeout(Duration::from_secs(15), rx.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    assert!(matches!(
+        next(&mut rx).await,
+        Event::Status { online: true, .. }
+    ));
+    tokio::time::sleep(Duration::from_millis(800)).await;
+    put("facture", 10).await;
+    put("perdu", 11).await;
+    put("normal", 12).await;
+    let (mut arrived, mut problem) = (vec![], String::new());
+    while !arrived.contains(&"normal".to_string()) || problem.is_empty() {
+        match next(&mut rx).await {
+            Event::Arrived { rows, .. } => arrived.extend(rows.into_iter().map(|r| r.subject)),
+            Event::Problem { message, .. } => problem = message,
+            Event::Status {
+                online, message, ..
+            } => assert!(online, "{message:?}"),
+            Event::Changed { .. } => {}
+        }
+    }
+    assert!(problem.contains("Disparu"), "{problem}");
+    arrived.sort();
+    assert_eq!(arrived, ["normal", "perdu"]);
+    assert_eq!(names(&src(&c, "Compta")).await, ["facture"]);
+
+    // Remettre en réception un mail trié par une règle : la règle ne le reprend pas.
+    let back = list(&s, &[src(&c, "Compta")], Query::default(), 5)
+        .await
+        .rows;
+    s.move_messages(&[at(&back[0])], "INBOX").await.unwrap();
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(names(&inbox).await.contains(&"facture".to_string()));
+
+    // Reporter : le mail quitte la réception, puis revient non lu.
+    s.set_rules(vec![]).unwrap();
+    let m = first().await;
+    s.mark(&[at(&m)], "seen", true).await.unwrap();
+    assert!(s.snooze(&[at(&m)], now() - 5).await.is_err());
+    s.snooze(&[at(&m)], now() + 3600).await.unwrap();
+    assert!(!names(&inbox).await.contains(&m.subject));
+    assert!(s.run_due().await.is_empty());
+    let id = s.config.get().later[0].id.clone();
+    s.move_later(&id, now() - 1).unwrap();
+    let due = s.run_due().await;
+    let woken = due[0].row.clone().unwrap();
+    assert!(woken.subject == m.subject && !woken.seen);
+    assert!(s.config.get().later.is_empty() && s.run_due().await.is_empty());
+
+    // Envoi programmé : parti une seule fois, copie cachée servie mais invisible.
+    let who = |e: &str| {
+        vec![Person {
+            name: String::new(),
+            email: e.into(),
+        }]
+    };
+    let draft = |subject: &str| Draft {
+        account: c.id.clone(),
+        to: who("bob@test.fr"),
+        bcc: who("cache@test.fr"),
+        subject: subject.into(),
+        html: "<p>À lundi</p>".into(),
+        ..Default::default()
+    };
+    let item = s
+        .schedule(&draft("Plus tard"), vec![], now() + 3600)
+        .await
+        .unwrap();
+    let drafts = src(&c, &item.folder);
+    let kept = list(&s, std::slice::from_ref(&drafts), Query::default(), 5)
+        .await
+        .rows;
+    assert_eq!(
+        s.message(&at(&kept[0]), false).await.unwrap().bcc[0].email,
+        "cache@test.fr"
+    );
+    s.move_later(&item.id, now() - 1).unwrap();
+    assert!(s.run_due().await[0].error.is_none());
+    assert!(s.run_due().await.is_empty());
+    {
+        let sent = outbox.lock().await;
+        assert_eq!((sent.len(), sent[0].0.len()), (1, 2));
+        assert!(!sent[0].1.contains("cache@") && sent[0].1.contains("Subject: Plus tard"));
+    }
+    assert!(names(&drafts).await.is_empty());
+    assert_eq!(names(&src(&c, "Sent")).await, ["Plus tard"]);
+
+    // Modifier un brouillon programmé annule son départ.
+    let item = s
+        .schedule(&draft("Changé"), vec![], now() + 3600)
+        .await
+        .unwrap();
+    let kept = list(&s, std::slice::from_ref(&drafts), Query::default(), 5)
+        .await
+        .rows;
+    let mut edited = draft("Changé 2");
+    edited.draft = Some(at(&kept[0]));
+    s.save_draft(&edited, vec![]).await.unwrap();
+    assert!(s.move_later(&item.id, now()).is_err());
+
+    // Conversation complète : le mail reçu et notre réponse, rangée ailleurs.
+    let m = first().await;
+    let mut answer = draft("Re: suite");
+    answer.in_reply_to = Some(m.message_id.clone());
+    answer.references = vec![m.message_id.clone()];
+    s.send(&answer, vec![]).await.unwrap();
+    let all = s.conversation(&at(&m)).await.unwrap();
+    assert_eq!(
+        all.iter().map(|r| r.subject.as_str()).collect::<Vec<_>>(),
+        [m.subject.as_str(), "Re: suite"]
+    );
+
+    // Vers un autre compte : copie complète, original à la corbeille.
+    s.mark(&[at(&m)], "$label2", true).await.unwrap();
+    s.transfer(&[at(&m)], &d.id, "INBOX").await.unwrap();
+    let copy = list(&s, &[src(&d, "INBOX")], Query::default(), 5)
+        .await
+        .rows;
+    assert_eq!(
+        (copy[0].subject.clone(), copy[0].date),
+        (m.subject.clone(), m.date)
+    );
+    assert_eq!(copy[0].tags, ["$label2"]);
+    assert_eq!(names(&src(&c, "Trash")).await, [m.subject.as_str()]);
+
+    // Ménage : l'expéditeur le plus présent en tête.
+    let top = s.senders(std::slice::from_ref(&inbox)).await.unwrap();
+    assert_eq!(top[0].from.email, "zoe@x.fr");
+    assert_eq!(top[0].count, top[0].messages.len());
+    assert!(s.suggest("bob").iter().any(|p| p.email == "bob@test.fr"));
+
+    // Hors ligne, après redémarrage : la liste et les mails récents restent lisibles.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    s.prefetch(&c.id).await.unwrap();
+    let online = names(&inbox).await;
+    task.abort();
+    up.store(false, std::sync::atomic::Ordering::SeqCst);
+    let off = open();
+    let cached = off.cached(std::slice::from_ref(&inbox));
+    assert_eq!(
+        cached.iter().map(|r| r.subject.clone()).collect::<Vec<_>>(),
+        online
+    );
+    for r in &cached {
+        assert!(
+            off.message(&at(r), false)
+                .await
+                .unwrap()
+                .text
+                .contains("corps")
+        );
+    }
+    let page = off
+        .list(vec![inbox.clone()], None, Query::default(), 60)
+        .await
+        .unwrap();
+    assert_eq!((page.rows.len(), page.errors.len()), (online.len(), 1));
+    assert!(!off.folders(&c.id, true).await.unwrap().is_empty());
+    assert!(off.store_usage() > 0);
+
+    // Réserve coupée : plus rien sur le disque.
+    let mut set = off.config.get().settings;
+    set.keep_days = 0;
+    off.set_settings(set).unwrap();
+    assert_eq!(off.store_usage(), 0);
 }

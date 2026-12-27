@@ -36,8 +36,22 @@ fun people(text: String): List<Person> = Regex("(?:\"[^\"]*\"|[^,;\"])+").findAl
 fun escape(s: String) = s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 fun paragraphs(s: String) = "<p>" + escape(s).replace("\n", "<br>") + "</p>"
 
+private fun fold(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}+"), "").lowercase()
+
+/** Dates proposées pour « me le rappeler », toujours à venir. */
+fun moments(now: java.time.ZonedDateTime = java.time.ZonedDateTime.now()): List<Pair<String, Long>> {
+    val day = now.toLocalDate()
+    fun on(d: LocalDate, hour: Int) = d.atTime(hour, 0).atZone(now.zone).toEpochSecond()
+    val monday = day.with(java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY))
+    return listOf(
+        "Dans 3 heures" to now.plusHours(3).toEpochSecond(), "Ce soir" to on(day, 18), "Demain matin" to on(day.plusDays(1), 8),
+        "Lundi matin" to on(monday, 8), "Dans une semaine" to on(day.plusWeeks(1), 8),
+    ).filter { it.second > now.toEpochSecond() + 1800 }.distinctBy { it.second }
+}
+fun soonDate(secs: Long): String = at(secs).format(pattern("EEE d MMM, HH:mm"))
+
 /** Filtres courts en plus du texte : « de:zoe avec:pj est:non-lu ». */
-fun query(text: String, filter: String): Query {
+fun query(text: String, filter: String, tags: List<Tag> = emptyList()): Query {
     var q = Query(unread = filter == "unread", flagged = filter == "flagged")
     val words = Regex("(?:(\\p{L}+):)?(?:\"([^\"]*)\"|(\\S+))").findAll(text).mapNotNull { m ->
         val value = m.groupValues[2].ifEmpty { m.groupValues[3] }
@@ -45,6 +59,7 @@ fun query(text: String, filter: String): Query {
             "de" -> q = q.copy(from = value)
             "a", "à" -> q = q.copy(to = value)
             "objet" -> q = q.copy(subject = value)
+            "tag" -> q = q.copy(tag = tags.find { fold(it.name) == fold(value) }?.id ?: value)
             "avec" -> q = q.copy(attachments = true)
             "est" -> q = if (value == "suivi") q.copy(flagged = true) else q.copy(unread = true)
             "" -> return@mapNotNull value

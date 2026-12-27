@@ -103,6 +103,34 @@ class ScreensTest {
         assertTrue(f.last("move_to_role")!!.contains("\"uid\":95"))
     }
 
+    @Test fun annulerUnArchivage() {
+        val f = start()
+        text("Maman").performTouchInput { swipeRight(startX = 0f, endX = 1000f) }
+        until { s.notice?.action == "Annuler" }
+        text("Annuler").performClick()
+        until { f.last("undo_move") != null }
+        assertTrue(f.last("undo_move")!!.contains("\"to\":\"Archive\""))
+    }
+
+    @Test fun meLeRappeler() {
+        val f = start()
+        text("Inès Caron").performClick()
+        icon("Plus d’actions").performClick()
+        text("Me le rappeler plus tard…").performClick()
+        text("Demain matin").performClick()
+        until { f.last("snooze") != null }
+        assertTrue(f.last("snooze")!!.contains("\"uid\":100"))
+        assertEquals(1, s.stack.size)
+    }
+
+    /** Un réglage changé ici ne doit pas effacer ceux du PC. */
+    @Test fun reglagesDuPcConserves() {
+        val f = start()
+        s.settings { it.copy(theme = "light") }
+        until { f.last("set_settings") != null }
+        assertTrue(f.last("set_settings")!!.let { it.contains("Travail") && it.contains("Modèle") })
+    }
+
     @Test fun selectionMultiple() {
         val f = start()
         text("Maman").performTouchInput { longClick() }

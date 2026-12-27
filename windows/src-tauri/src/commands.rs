@@ -10,9 +10,11 @@ use pocketmail_core::{
     compose::{self, Draft},
     config::Config,
     model::*,
+    privacy,
     provider::Provider,
     rules::Rule,
     service::new_id,
+    tidy::Unsubscribed,
 };
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State, ipc::Request};
@@ -22,7 +24,7 @@ use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 use crate::{
-    desktop::{self, Desktop},
+    desktop::{self, Desktop, Pending},
     files::{self, Files, Picked},
     outbox::Outbox,
 };
@@ -85,6 +87,7 @@ fn set_unread(app: AppHandle, count: u32) {
         };
         let _ = t.set_tooltip(Some(tip));
     }
+    desktop::badge(&app, count > 0);
 }
 
 #[tauri::command]
@@ -142,8 +145,42 @@ fn reconnect(app: AppHandle, mail: Mail<'_>) {
 }
 
 #[tauri::command]
-fn set_settings(mail: Mail<'_>, settings: Settings) -> Result<()> {
-    mail.set_settings(settings)
+fn set_settings(app: AppHandle, mail: Mail<'_>, settings: Settings) -> Result<()> {
+    let watched = mail.config.get().settings.watched;
+    let changed = watched != settings.watched;
+    mail.set_settings(settings)?;
+    if changed {
+        desktop::watch_all(&app);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn take_pending(app: AppHandle) -> Vec<Pending> {
+    desktop::take_pending(&app)
+}
+
+/// Ouvre le réglage Windows où choisir son client mail.
+#[tauri::command]
+fn default_apps(app: AppHandle) -> Result<()> {
+    app.opener()
+        .open_url("ms-settings:defaultapps", None::<&str>)
+        .map_err(|e| Error::Invalid(e.to_string()))
+}
+
+#[tauri::command]
+fn store_usage(mail: Mail<'_>) -> u64 {
+    mail.store_usage()
+}
+
+#[tauri::command]
+fn clear_store(mail: Mail<'_>) {
+    mail.clear_store();
+}
+
+#[tauri::command]
+async fn try_rule(mail: Mail<'_>, rule: Rule) -> Result<Vec<Row>> {
+    mail.try_rule(&rule).await
 }
 
 #[tauri::command]
@@ -156,12 +193,22 @@ fn set_rules(mail: Mail<'_>, rules: Vec<Rule>) -> Result<()> {
     mail.set_rules(rules)
 }
 
-/// Applique les règles à des messages déjà reçus ; renvoie le nombre de messages déplacés.
+#[derive(Serialize)]
+struct RulesRun {
+    moved: usize,
+    problems: Vec<String>,
+}
+
+/// Applique les règles à des messages déjà reçus.
 #[tauri::command]
-async fn run_rules(mail: Mail<'_>, sources: Vec<Source>) -> Result<usize> {
+async fn run_rules(mail: Mail<'_>, sources: Vec<Source>) -> Result<RulesRun> {
     let page = mail.list(sources, None, Query::default(), 200).await?;
     let before = page.rows.len();
-    Ok(before - mail.apply_rules(page.rows).await?.len())
+    let (kept, problems) = mail.apply_rules(page.rows).await?;
+    Ok(RulesRun {
+        moved: before - kept.len(),
+        problems,
+    })
 }
 
 // ---- Dossiers --------------------------------------------------------------------------
@@ -226,13 +273,87 @@ async fn read_all(mail: Mail<'_>, sources: Vec<Source>) -> Result<usize> {
 }
 
 #[tauri::command]
-async fn move_messages(mail: Mail<'_>, messages: Vec<MsgRef>, folder: String) -> Result<()> {
+async fn move_messages(
+    mail: Mail<'_>,
+    messages: Vec<MsgRef>,
+    folder: String,
+) -> Result<Vec<Moved>> {
     mail.move_messages(&messages, &folder).await
 }
 
 #[tauri::command]
-async fn move_to_role(mail: Mail<'_>, messages: Vec<MsgRef>, role: Role) -> Result<()> {
+async fn move_to_role(mail: Mail<'_>, messages: Vec<MsgRef>, role: Role) -> Result<Vec<Moved>> {
     mail.move_to_role(&messages, role).await
+}
+
+#[tauri::command]
+async fn undo_move(mail: Mail<'_>, moved: Vec<Moved>) -> Result<usize> {
+    mail.undo_move(&moved).await
+}
+
+#[tauri::command]
+async fn transfer(
+    mail: Mail<'_>,
+    messages: Vec<MsgRef>,
+    account: String,
+    folder: String,
+) -> Result<()> {
+    mail.transfer(&messages, &account, &folder).await
+}
+
+/// Derniers messages connus, affichés en attendant le serveur.
+#[tauri::command]
+fn cached(mail: Mail<'_>, sources: Vec<Source>) -> Vec<Row> {
+    mail.cached(&sources)
+}
+
+#[tauri::command]
+async fn conversation(mail: Mail<'_>, message: MsgRef) -> Result<Vec<Row>> {
+    mail.conversation(&message).await
+}
+
+#[tauri::command]
+async fn row(mail: Mail<'_>, message: MsgRef) -> Result<Row> {
+    mail.row(&message).await
+}
+
+#[tauri::command]
+async fn senders(mail: Mail<'_>, sources: Vec<Source>) -> Result<Vec<Sender>> {
+    mail.senders(&sources).await
+}
+
+#[tauri::command]
+async fn unsubscribe(mail: Mail<'_>, message: MsgRef) -> Result<Unsubscribed> {
+    mail.unsubscribe(&message).await
+}
+
+// ---- Plus tard -------------------------------------------------------------------------
+
+#[tauri::command]
+fn later(mail: Mail<'_>) -> Vec<Later> {
+    mail.config.get().later
+}
+
+#[tauri::command]
+async fn snooze(mail: Mail<'_>, messages: Vec<MsgRef>, at: i64) -> Result<()> {
+    mail.snooze(&messages, at).await
+}
+
+#[tauri::command]
+async fn schedule(
+    mail: Mail<'_>,
+    files: State<'_, Files>,
+    draft: Draft,
+    attachments: Vec<String>,
+    at: i64,
+) -> Result<Later> {
+    let data = files.read(&attachments).await?;
+    mail.schedule(&draft, data, at).await
+}
+
+#[tauri::command]
+async fn cancel_later(mail: Mail<'_>, id: String) -> Result<()> {
+    mail.cancel_later(&id).await
 }
 
 #[tauri::command]
@@ -280,6 +401,48 @@ async fn save_attachment(
     };
     files::save_received(&path, &mail.attachment(&message, &part).await?).await?;
     Ok(true)
+}
+
+/// Image affichée dans l'application, sans fichier temporaire.
+#[tauri::command]
+async fn preview(mail: Mail<'_>, message: MsgRef, part: String) -> Result<tauri::ipc::Response> {
+    mail.attachment(&message, &part)
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+async fn open_attachment(
+    app: AppHandle,
+    mail: Mail<'_>,
+    message: MsgRef,
+    part: String,
+    name: String,
+) -> Result<()> {
+    if !files::openable(&files::safe_name(&name)) {
+        return files::to_open(&name, &[]).await.map(drop);
+    }
+    let path = files::to_open(&name, &mail.attachment(&message, &part).await?).await?;
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
+        .map_err(|e| Error::Invalid(e.to_string()))
+}
+
+/// Enregistre toutes les pièces jointes dans un dossier ; renvoie leur nombre.
+#[tauri::command]
+async fn save_all(app: AppHandle, mail: Mail<'_>, message: MsgRef) -> Result<usize> {
+    let picked = app.dialog().file().blocking_pick_folder();
+    let Some(dir) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok(0);
+    };
+    let list = mail.message(&message, false).await?.attachments;
+    let mut count = 0;
+    for a in list.iter().filter(|a| !a.inline) {
+        let data = mail.attachment(&message, &a.part).await?;
+        files::save_received(&files::free_path(&dir, &a.name), &data).await?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 #[tauri::command]
@@ -342,7 +505,7 @@ async fn send(
     let data = files.read(&attachments).await?;
     let id = new_id()?;
     let delay = mail.config.get().settings.undo_send_secs.min(60);
-    outbox.queue(&app, id.clone(), draft, data, delay);
+    outbox.queue(&app, id.clone(), draft, data, attachments, delay);
     Ok(id)
 }
 
@@ -418,7 +581,10 @@ fn open_external(app: &AppHandle, url: &str) -> Result<()> {
 }
 
 #[tauri::command]
-fn open_url(app: AppHandle, url: String) -> Result<()> {
+fn open_url(app: AppHandle, mail: Mail<'_>, url: String) -> Result<()> {
+    if mail.config.get().settings.clean_links {
+        return open_external(&app, &privacy::clean_url(&url));
+    }
     open_external(&app, &url)
 }
 
@@ -466,5 +632,24 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         mail_export,
         import_accounts,
         open_url,
+        take_pending,
+        default_apps,
+        store_usage,
+        clear_store,
+        try_rule,
+        undo_move,
+        transfer,
+        cached,
+        conversation,
+        row,
+        senders,
+        unsubscribe,
+        later,
+        snooze,
+        schedule,
+        cancel_later,
+        preview,
+        open_attachment,
+        save_all,
     ]
 }

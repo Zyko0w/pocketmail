@@ -1,21 +1,29 @@
 # Comparaison avec Betterbird et Thunderbird
 
-Analyse des correctifs de Betterbird 153 et du fonctionnement de Thunderbird. Leur poids vient surtout du moteur Firefox complet et de la copie locale des mails avec son index. Pocket Mail n'a ni l'un ni l'autre : il utilise le WebView2 déjà présent dans Windows et interroge le serveur.
+Leur poids vient surtout du moteur Firefox complet et de la copie locale des mails avec son index. Pocket Mail utilise le WebView2 déjà présent dans Windows, interroge le serveur, et ne garde que les derniers mails, chiffrés et effacés d'eux-mêmes.
 
 | Fonction | Pocket Mail |
 | --- | --- |
-| Multi-comptes, boîte unifiée, couleurs par compte | ✅ |
-| Vue sur deux lignes, conversations, dispositions, densité | ✅ |
-| Recherche avancée et par expression régulière | ✅ faite par le serveur ; regex sur expéditeur et objet |
-| Règles de tri, étiquettes, alias, signatures | ✅ |
-| Zone de notification, notifications, compteur de non-lus | ✅ |
-| Envoi différé et annulable | ✅ |
-| Désabonnement, source, export `.eml`, comptes en pause | ✅ |
-| Tri par IA (MCP), export chiffré des comptes | ✅ en plus |
-| Lecture hors ligne | ❌ incompatible avec « rien sur le PC » |
-| Agenda, carnet d'adresses, flux RSS, groupes de discussion | ❌ |
-| Chiffrement OpenPGP et S/MIME, POP3 | ❌ |
-| Extensions, modèles, onglets, impression | ❌ |
+| Multi-comptes, boîte unifiée, couleurs par compte, dossiers favoris | ✅ |
+| Vue sur deux lignes, dispositions, densité, panneaux ajustables | ✅ |
+| Conversations avec vos propres réponses | ✅ |
+| Recherche avancée dans tous les dossiers, expressions régulières | ✅ faite par le serveur ; regex sur expéditeur et objet |
+| Règles : expéditeur, objet, texte, taille, pièce jointe ; transfert ; essai à blanc | ✅ |
+| Étiquettes personnalisées, modèles, alias, signatures | ✅ signatures en texte simple |
+| Plusieurs messages en rédaction, couleurs, images dans le texte | ✅ |
+| Notifications (ouvrir, archiver, marquer lu), dossiers surveillés, pastille | ✅ |
+| Envoi annulable, impression et PDF, client mail par défaut | ✅ |
+| Déplacer d'un compte à l'autre | ✅ |
+| Lecture hors ligne | ✅ derniers mails seulement, par choix |
+| Envoi programmé, « me le rappeler plus tard » | ✅ |
+| Annuler un archivage, un déplacement ou une suppression | ✅ |
+| Ménage par expéditeur, désabonnement direct | ✅ |
+| Liens sans pistage, alerte sur l'imitation d'un contact | ✅ |
+| Tri par IA (MCP), export chiffré des comptes | ✅ |
+| Agenda, carnet d'adresses synchronisé, flux RSS, groupes de discussion | ❌ |
+| Chiffrement OpenPGP et S/MIME, POP3, protocole Exchange | ❌ |
+| Extensions, onglets, tri par colonne | ❌ |
+| Mises à jour automatiques | ❌ |
 | Indésirables | filtre du serveur, pas de filtre local entraînable |
 
-Les règles s'exécutent sur la boîte de réception, tant que l'application tourne.
+Les règles s'exécutent sur la boîte de réception. Règles, rappels et envois programmés demandent que l'application tourne, au moins près de l'horloge ; les échéances manquées sont traitées au démarrage.
