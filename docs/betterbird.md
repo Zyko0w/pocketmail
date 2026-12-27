@@ -9,7 +9,7 @@ Leur poids vient surtout du moteur Firefox complet et de la copie locale des mai
 | Conversations avec vos propres réponses | ✅ |
 | Recherche avancée dans tous les dossiers, expressions régulières | ✅ faite par le serveur ; regex sur expéditeur et objet |
 | Règles : expéditeur, objet, texte, taille, pièce jointe ; transfert ; essai à blanc | ✅ |
-| Étiquettes personnalisées, modèles, alias, signatures | ✅ signatures en texte simple |
+| Étiquettes personnalisées, modèles, alias, signatures | ✅ signatures avec logo |
 | Plusieurs messages en rédaction, couleurs, images dans le texte | ✅ |
 | Notifications (ouvrir, archiver, marquer lu), dossiers surveillés, pastille | ✅ |
 | Envoi annulable, impression et PDF, client mail par défaut | ✅ |
@@ -22,6 +22,7 @@ Leur poids vient surtout du moteur Firefox complet et de la copie locale des mai
 | Chiffrement et signature OpenPGP et S/MIME, échange de clés automatique | ✅ sans recherche dans les messages chiffrés |
 | Mises à jour proposées dans l'application, PC et téléphone | ✅ |
 | Tri par IA (MCP), export chiffré des comptes | ✅ |
+| Invitations d'agenda affichées et ajoutées en un clic | ✅ |
 | Agenda, carnet d'adresses synchronisé, flux RSS, groupes de discussion | ❌ |
 | POP3, protocole Exchange | ❌ |
 | Extensions, onglets, tri par colonne | ❌ |

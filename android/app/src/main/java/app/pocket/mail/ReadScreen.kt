@@ -128,7 +128,7 @@ fun ReadScreen(s: State, row: Row) {
     }
     fun answer(mode: String) {
         val (draft, quote) = reply(row, m ?: return, mode, account ?: return)
-        s.open(Screen.Write(draft, s.signature(account), quote))
+        s.open(Screen.Write(draft, s.signature(account), quote, sign = account?.signatureHtml.orEmpty()))
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -171,6 +171,12 @@ fun ReadScreen(s: State, row: Row) {
                     Row {
                         TextButton({ images = true }) { Text("Afficher", color = c.accentText) }
                         if (sealed == null) TextButton({ s.settings { it.copy(trustedSenders = it.trustedSenders + row.from.email) }; images = true }) { Text("Toujours", color = c.accentText) }
+                    }
+                }
+                msg.invite?.let { i ->
+                    val lines = listOf((i.title.ifBlank { "Rendez-vous" }) + if (i.cancelled) " · annulé" else "", inviteDates(i) + if (i.repeats) " · se répète" else "", i.place, if (i.organizer.isBlank()) "" else "Organisé par ${i.organizer}")
+                    Note(Icons.clock, lines.filter { it.isNotBlank() }.joinToString("\n"), bad = i.cancelled) {
+                        if (!i.cancelled) TextButton({ if (runCatching { context.startActivity(eventIntent(i)) }.isFailure) s.say(Notice("Aucune application d’agenda n’est installée.", bad = true)) }) { Text("Ajouter à mon agenda", color = c.accentText) }
                     }
                 }
                 if (msg.unsubscribe != null) Note(Icons.envelope, "Liste de diffusion.") { TextButton({ leaveList() }) { Text("Se désabonner", color = c.accentText) } }

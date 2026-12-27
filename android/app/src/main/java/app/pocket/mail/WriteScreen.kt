@@ -98,6 +98,7 @@ fun WriteScreen(s: State, start: Screen.Write) {
     var d by remember { mutableStateOf(start.draft) }
     var body by remember { mutableStateOf(TextFieldValue(start.body, TextRange.Zero)) }
     var files by remember { mutableStateOf(start.files) }
+    var sign by remember { mutableStateOf(start.sign) }
     var copies by remember { mutableStateOf(start.draft.cc.isNotEmpty() || start.draft.bcc.isNotEmpty()) }
     val typing = remember { mutableStateOf(mapOf<String, String>()) }
     var dirty by remember { mutableStateOf(false) }
@@ -108,13 +109,13 @@ fun WriteScreen(s: State, start: Screen.Write) {
     fun current(): Screen.Write {
         val t = typing.value
         val full = d.copy(to = d.to + people(t["À"].orEmpty()), cc = d.cc + people(t["Cc"].orEmpty()), bcc = d.bcc + people(t["Cci"].orEmpty()))
-        return Screen.Write(full, body.text, start.quote, files)
+        return Screen.Write(full, body.text, start.quote, files, sign)
     }
     suspend fun save() {
         val w = current()
         dirty = false
         try {
-            val at: MsgRef = s.api.ask("save_draft") { arg("draft", w.draft.copy(html = paragraphs(w.body) + w.quote)); arg("files", w.files.map { it.id }) }
+            val at: MsgRef = s.api.ask("save_draft") { arg("draft", w.draft.copy(html = w.html)); arg("files", w.files.map { it.id }) }
             d = d.copy(draft = at)
             saved = "Brouillon enregistré"
         } catch (e: MailException) { dirty = true; saved = "Non enregistré"; throw e }
@@ -193,7 +194,7 @@ fun WriteScreen(s: State, start: Screen.Write) {
             val from = s.config.accounts.filter { it.enabled }.flatMap { a -> (listOf(a.email) + a.aliases).map { a to it } }
             if (from.size > 1) Box {
                 Row(Modifier.fillMaxWidth().clickable(enabled = d.draft == null) { senders = true }.padding(16.dp, 13.dp)) { Label("De"); Text(d.from, Modifier.weight(1f)); Ic(Icons.caretDown, size = 14.dp, tint = c.dim) }
-                DropdownMenu(senders, { senders = false }, containerColor = c.raised) { for ((a, e) in from) DropdownMenuItem({ Text(e) }, { senders = false; d = d.copy(account = a.id, from = e) }) }
+                DropdownMenu(senders, { senders = false }, containerColor = c.raised) { for ((a, e) in from) DropdownMenuItem({ Text(e) }, { senders = false; if (sign.isNotEmpty()) sign = a.signatureHtml; d = d.copy(account = a.id, from = e) }) }
             }
             HorizontalDivider(color = c.line)
             fun typed(k: String): (String) -> Unit = { typing.value = typing.value + (k to it); dirty = true }
@@ -212,6 +213,7 @@ fun WriteScreen(s: State, start: Screen.Write) {
             Column(Modifier.padding(horizontal = 16.dp), Arrangement.spacedBy(8.dp)) {
                 for (f in files) Chip(f.name, size(f.size)) { files = files - f; dirty = true; s.run { s.api.raw("release_files") { arg("ids", listOf(f.id)) } } }
                 for (f in d.forwarded) Chip(f.name, "") { d = d.copy(forwarded = d.forwarded - f); dirty = true }
+                if (sign.isNotEmpty()) Signature(sign) { sign = ""; dirty = true }
                 if (start.quote.isNotEmpty()) Help("Le message d’origine est joint à la suite du vôtre.", Modifier.padding(bottom = 20.dp))
             }
         }

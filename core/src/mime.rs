@@ -12,6 +12,7 @@ use mail_parser::{Address, HeaderValue, Message, MessageParser, MessagePart, Mim
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    invite::{self, Invite},
     model::{Attachment, MessageView, Person, Row, Seal, Source, Unsubscribe},
     sanitize,
 };
@@ -21,6 +22,7 @@ pub const ROW_QUERY: &str = "(UID FLAGS RFC822.SIZE INTERNALDATE BODY.PEEK[HEADE
 
 /// Images intégrées au-delà de cette taille : laissées en pièce jointe.
 const MAX_INLINE: usize = 3 << 20;
+const MAX_INVITE: usize = 256 << 10;
 
 fn people(a: Option<&Address<'_>>) -> Vec<Person> {
     a.map(|a| {
@@ -166,6 +168,8 @@ pub struct Loaded {
     dmarc: Option<String>,
     #[serde(default)]
     pub security: Option<Seal>,
+    #[serde(default)]
+    invite: Option<Invite>,
     /// Présent si le message a été téléchargé en entier.
     #[serde(skip)]
     raw: Option<Vec<u8>>,
@@ -242,6 +246,7 @@ impl Loaded {
             bcc: self.bcc.clone(),
             lookalike: None,
             security: self.security.clone(),
+            invite: self.invite.clone(),
         }
     }
 
@@ -269,6 +274,7 @@ impl Loaded {
             unsubscribe: unsubscribe(headers),
             dmarc: dmarc(headers),
             security: None,
+            invite: None,
             raw: None,
         }
     }
@@ -362,6 +368,10 @@ pub fn full(row: Row, raw: Vec<u8>) -> Option<Loaded> {
             inline: used,
         });
     }
+    out.invite = m.parts.iter().enumerate().find_map(|(i, p)| {
+        let fits = mime_of(p) == "text/calendar" && p.len() <= MAX_INVITE;
+        invite::parse(p.text_contents().filter(|_| fits)?, &format!("p{i}"))
+    });
     out.raw = Some(raw);
     Some(out.finish())
 }
@@ -602,5 +612,23 @@ mod tests {
         let l = load();
         let pdf = l.attachments.iter().find(|a| a.name == "f.pdf").unwrap();
         assert_eq!(l.local_part(&pdf.part).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn invitation_beside_the_text_is_found() {
+        let raw = b"From: a@b.fr\r\nContent-Type: multipart/alternative; boundary=B\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nBonjour\r\n--B\r\nContent-Type: text/calendar; charset=utf-8; method=REQUEST\r\nContent-Transfer-Encoding: base64\r\n\r\nQkVHSU46VkNBTEVOREFSCkJFR0lOOlZFVkVOVApTVU1NQVJZOlBvaW50CkRUU1RBUlQ6MjAyNjEyMjhUMDkwMDAwWgpFTkQ6VkVWRU5UCkVORDpWQ0FMRU5EQVI=\r\n--B--\r\n";
+        let l = full(load().row, raw.to_vec()).unwrap();
+        let v = l.view(false);
+        let i = v.invite.unwrap();
+        assert_eq!(
+            (i.title.as_str(), i.start.zone.as_deref()),
+            ("Point", Some("UTC"))
+        );
+        assert!(!v.text.contains("VCALENDAR"), "{}", v.text);
+        assert!(
+            String::from_utf8(l.local_part(&i.part).unwrap())
+                .unwrap()
+                .starts_with("BEGIN:VCALENDAR")
+        );
     }
 }

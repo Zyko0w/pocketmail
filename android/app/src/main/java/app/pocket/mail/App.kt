@@ -18,12 +18,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class App : Application() {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val tops by lazy { getSharedPreferences("tops", Context.MODE_PRIVATE) }
     var visible = false
+    /** Le service des notifications immédiates tourne. */
+    var listening = false
+    private var redraw: Job? = null
     val api = Api { cmd, args, blob -> engine.call(cmd, args, blob) }
     val state by lazy { State(api, scope, ::remember) }
 
@@ -31,7 +35,7 @@ class App : Application() {
     private val engine: Engine by lazy {
         Core.open(this, Host(this) { text ->
             val e = json.decodeFromString<Event>(text)
-            scope.launch { state.onEvent(e) }
+            scope.launch { if (visible || e.type == "status") state.onEvent(e) else runCatching { unseen(e) } }
         })
         Engine(Core::call)
     }
@@ -42,6 +46,7 @@ class App : Application() {
             listOf(
                 NotificationChannel(CHANNEL, "Nouveaux messages", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(QUIET, "Travail en cours", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(WATCH, "Surveillance des boîtes", NotificationManager.IMPORTANCE_MIN),
             ),
         )
         val job = JobInfo.Builder(1, ComponentName(this, CheckMail::class.java))
@@ -73,7 +78,30 @@ class App : Application() {
             remember(a.id, new.top)
             if (config.settings.notifications && !visible) notify(a, new.rows.filter { !it.seen })
         }
-        if (!visible) api.raw("reset")
+        if (MailWidget.used(this)) runCatching { widget(config) }
+        // Des connexions neuves à chaque relève : le réseau mobile en coupe parfois sans prévenir.
+        if (!visible) if (listening) api.raw("watch") { arg("on", true) } else api.raw("reset")
+    }
+
+    /** Événement reçu application fermée, par le service des notifications immédiates. */
+    private suspend fun unseen(e: Event) {
+        if (e.type != "arrived" && e.type != "changed") return
+        val config: Config = api.ask("bootstrap")
+        val a = config.accounts.find { it.id == e.account } ?: return
+        if (e.rows.isNotEmpty()) {
+            remember(a.id, maxOf(tops.getLong(a.id, 0), e.rows.maxOf { it.uid }))
+            if (config.settings.notifications) notify(a, e.rows)
+        }
+        if (!MailWidget.used(this)) return
+        redraw?.cancel()
+        redraw = scope.launch { delay(3000); runCatching { widget(config) } }
+    }
+
+    /** Remet à jour la liste connue, puis le widget qui s'en sert. */
+    private suspend fun widget(config: Config) {
+        val from = config.accounts.filter { it.enabled && !it.needsAuth }.map { Source(it.id, "INBOX") }
+        if (from.isNotEmpty()) api.raw("list") { arg("sources", from); arg("limit", 40) }
+        MailWidget.refresh(this)
     }
 
     private fun notify(a: Account, rows: List<Row>) {
@@ -110,6 +138,7 @@ class App : Application() {
         const val OPEN = "message"
         private const val CHANNEL = "mails"
         const val QUIET = "work"
+        const val WATCH = "watch"
     }
 }
 

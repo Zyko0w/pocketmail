@@ -3,7 +3,7 @@
   import Icon from './lib/Icon.svelte'
   import MailFrame from './MailFrame.svelte'
   import { api, errorText, type Attachment, type MessageView, type Row, type Trust } from './lib/api'
-  import { escapeHtml, fullDate, full_address, initials, key, ref, replyDraft, shortDate, size, spell, who, type ReplyMode } from './lib/format'
+  import { escapeHtml, fullDate, full_address, googleEvent, initials, inviteDates, key, ref, replyDraft, shortDate, signatureOf, size, spell, who, type ReplyMode } from './lib/format'
   import { store, tagOf } from './lib/store.svelte'
 
   let { dark }: { dark: boolean } = $props()
@@ -57,7 +57,7 @@
 
   function reply (mode: ReplyMode): void {
     const a = view && store.account(view.account)
-    if (view && a) store.edit({ draft: replyDraft(view, mode, [a.email, ...a.aliases], a.signature), files: [] })
+    if (view && a) store.edit({ draft: replyDraft(view, mode, [a.email, ...a.aliases], signatureOf(a)), files: [] })
   }
 
   function editDraft (): void {
@@ -278,6 +278,16 @@ ${v.html ?? `<pre>${escapeHtml(v.text)}</pre>`}</body></html>`
           {#if !seal?.encrypted}<button type="button" class="btn sm ghost" onclick={() => trust((view as MessageView).from.email)}>Toujours pour cet expéditeur</button>{/if}
         </div>
       {/if}
+      {#if view?.invite}
+        {const i = $derived(view.invite)}
+        <div class={['note', 'invite', i.cancelled && 'bad']}><Icon name="clock" />
+          <span class="selectable"><b class={{ off: i.cancelled }}>{i.title || 'Rendez-vous'}</b>{#if i.cancelled} · annulé{/if}<br>{inviteDates(i)}{#if i.repeats} · se répète{/if}{#if i.place}<br>{i.place}{/if}{#if i.organizer}<br><small>Organisé par {i.organizer}</small>{/if}</span>
+          {#if !i.cancelled}
+            <button type="button" class="btn sm primary" title="Ouvre l’invitation dans votre logiciel d’agenda" onclick={() => store.run(() => api.openAttachment(ref(row), i.part, 'invitation.ics'))}>Ajouter à mon agenda</button>
+            <button type="button" class="btn sm ghost" onclick={() => store.run(() => api.openUrl(googleEvent(i)))}>Google Agenda</button>
+          {/if}
+        </div>
+      {/if}
       {#if view?.unsubscribe}
         <div class="note"><Icon name="envelope" /> <span>Liste de diffusion.</span> <button type="button" class="btn sm ghost" disabled={leaving} onclick={unsubscribe}>Se désabonner</button></div>
       {/if}
@@ -362,6 +372,8 @@ ${v.html ?? `<pre>${escapeHtml(v.text)}</pre>`}</body></html>`
   .note { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; padding: 7px 8px 7px 14px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: var(--radius); background: var(--surface); font-size: 13px; }
   .note span { flex: 1; }
   .note > :global(.icon) { color: var(--accent-text); }
+  .invite { align-items: flex-start; padding-block: 11px; line-height: 1.5; }
+  .invite .off { text-decoration: line-through; }
   .note.bad { border-left-color: var(--danger); background: var(--danger-soft); }
   .note.bad > :global(.icon) { color: var(--danger); }
   .files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; }

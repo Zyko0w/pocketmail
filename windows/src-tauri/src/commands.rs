@@ -192,8 +192,8 @@ async fn try_rule(mail: Mail<'_>, rule: Rule) -> Result<Vec<Row>> {
 }
 
 #[tauri::command]
-fn set_google_secret(mail: Mail<'_>, secret: String) -> Result<()> {
-    mail.set_google_secret(&secret)
+fn set_google_secret(mail: Mail<'_>, client: String, secret: String) -> Result<()> {
+    mail.set_google_secret(&client, &secret)
 }
 
 #[tauri::command]

@@ -1,4 +1,4 @@
-import type { Draft, MessageView, Person, Query, Row, Tag } from './api'
+import type { Account, Draft, Invite, MessageView, Person, Query, Row, Tag, When } from './api'
 
 const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' })
@@ -127,15 +127,18 @@ const prefixed = (prefix: string, subject: string): string =>
 
 export type ReplyMode = 'reply' | 'all' | 'forward'
 
-/** Prépare une réponse ou un transfert. `mine` : adresses du compte, exclues des destinataires. */
-export function replyDraft (m: MessageView, mode: ReplyMode, mine: string[], signature: string): Draft {
+/** Signature d'un compte, prête à insérer dans un message. */
+export const signatureOf = (a: Pick<Account, 'signature' | 'signatureHtml'>): string =>
+  a.signatureHtml || (a.signature ? `<p>${escapeHtml(a.signature).replaceAll('\n', '<br>')}</p>` : '')
+
+/** Prépare une réponse ou un transfert. `signature` est en HTML. `mine` : adresses du compte, exclues des destinataires. */
+export function replyDraft (m: MessageView, mode: ReplyMode, mine: string[], sign: string): Draft {
   const own = (p: Person): boolean => mine.some((x) => x.toLowerCase() === p.email.toLowerCase())
   const from = [...m.to, ...m.cc].find(own)?.email ?? mine[0] ?? ''
   const d = emptyDraft(m.account, from)
   // Répondre en clair à un message chiffré en révélerait le contenu cité.
   if (m.security?.encrypted) d.protect = 'encrypt'
   const body = m.html ?? `<p>${escapeHtml(m.text).replaceAll('\n', '<br>')}</p>`
-  const sign = signature ? `<p>${escapeHtml(signature).replaceAll('\n', '<br>')}</p>` : ''
   if (mode === 'forward') {
     d.subject = prefixed('Tr', m.subject)
     d.forwarded = m.attachments.filter((a) => !a.inline).map((a) => ({ message: ref(m), part: a.part, name: a.name, mime: a.mime }))
@@ -158,4 +161,41 @@ export function replyDraft (m: MessageView, mode: ReplyMode, mine: string[], sig
   d.replied = ref(m)
   d.html = `<p><br></p>${sign}<p>Le ${fullDate(m.date)}, ${escapeHtml(who(m.from))} a écrit :</p><blockquote>${body}</blockquote>`
   return d
+}
+
+/** Instant d'une date d'invitation, d'après son fuseau. */
+export function instant (w: When): Date {
+  const local = new Date(w.local.length === 10 ? `${w.local}T00:00:00` : w.local)
+  if (!w.zone || w.local.length === 10) return local
+  let zone: Intl.DateTimeFormat
+  try { zone = new Intl.DateTimeFormat('sv', { timeZone: w.zone, dateStyle: 'short', timeStyle: 'medium' }) } catch { return local }
+  const target = Date.parse(`${w.local}Z`)
+  // Deux passes : la première peut tomber de l'autre côté d'un changement d'heure.
+  let at = target
+  for (let i = 0; i < 2; i++) at += target - Date.parse(`${zone.format(new Date(at)).replace(' ', 'T')}Z`)
+  return new Date(at)
+}
+
+const longDay = new Intl.DateTimeFormat('fr', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })
+const nextDay = (d: Date, n: number): Date => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n)
+
+export function inviteDates (i: Invite): string {
+  const from = instant(i.start)
+  // La fin d'une journée entière est exclue.
+  const whole = i.start.local.length === 10
+  const to = i.end ? whole ? nextDay(instant(i.end), -1) : instant(i.end) : null
+  const same = !to || to.toDateString() === from.toDateString()
+  if (whole) return same ? `${longDay.format(from)}, toute la journée` : `du ${longDay.format(from)} au ${longDay.format(to)}`
+  if (same) return `${longDay.format(from)}, ${time.format(from)}${to && +to > +from ? ` – ${time.format(to)}` : ''}`
+  return `du ${longDay.format(from)}, ${time.format(from)} au ${longDay.format(to)}, ${time.format(to)}`
+}
+
+/** Page de Google Agenda préremplie. */
+export function googleEvent (i: Invite): string {
+  const stamp = (d: Date): string => d.toISOString().replace(/[-:]|\.\d+/g, '')
+  const whole = i.start.local.length === 10
+  const from = instant(i.start)
+  const to = i.end ? instant(i.end) : new Date(+from + 3_600_000)
+  const dates = whole ? [i.start.local, i.end?.local ?? new Date(Date.parse(i.start.local) + 86_400_000).toISOString().slice(0, 10)].map((d) => d.slice(0, 10).replaceAll('-', '')) : [stamp(from), stamp(to)]
+  return `https://calendar.google.com/calendar/render?${new URLSearchParams({ action: 'TEMPLATE', text: i.title || 'Rendez-vous', dates: dates.join('/'), location: i.place }).toString()}`
 }

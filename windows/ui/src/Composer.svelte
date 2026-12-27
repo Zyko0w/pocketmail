@@ -3,7 +3,7 @@
   import Icon from './lib/Icon.svelte'
   import PeopleInput from './PeopleInput.svelte'
   import { api, errorText, type Draft, type Possible } from './lib/api'
-  import { escapeHtml, full_address, size, validEmail } from './lib/format'
+  import { escapeHtml, full_address, signatureOf, size, validEmail } from './lib/format'
   import type { IconName } from './lib/icons'
   import { store, type OpenCompose } from './lib/store.svelte'
 
@@ -59,6 +59,14 @@
       if (draft.to.length) { el.focus(); getSelection()?.collapse(el, 0) }
     })
     return () => clearTimeout(timer)
+  }
+  /** Changer d'expéditeur change la signature, si elle n'a pas été retouchée. */
+  function resign (from: string, to: string): void {
+    const [a, b] = [store.account(from), store.account(to)]
+    if (!editor || !a || !b || a === b) return
+    const clean = (html: string): string => { const t = document.createElement('template'); t.innerHTML = html; return t.innerHTML }
+    const old = clean(signatureOf(a))
+    if (old && editor.innerHTML.includes(old)) editor.innerHTML = editor.innerHTML.replace(old, () => clean(signatureOf(b)))
   }
   function touch (): void {
     dirty = true
@@ -239,7 +247,7 @@
     {#if senders.length > 1}
       <div class="line"><label for="from">De</label>
         <select id="from" value={`${draft.account}\n${draft.from}`} disabled={!!draft.draft} title={draft.draft ? 'Le brouillon est déjà enregistré sur ce compte' : undefined}
-          onchange={(e) => { [draft.account = '', draft.from = ''] = e.currentTarget.value.split('\n') }}>
+          onchange={(e) => { const before = draft.account; [draft.account = '', draft.from = ''] = e.currentTarget.value.split('\n'); resign(before, draft.account) }}>
           {#each senders as { a, e } (a.id + e)}<option value={`${a.id}\n${e}`}>{full_address({ name: a.name, email: e })}</option>{/each}
         </select>
       </div>

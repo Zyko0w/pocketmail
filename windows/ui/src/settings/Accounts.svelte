@@ -1,6 +1,8 @@
 <script lang="ts">
   import Icon from '../lib/Icon.svelte'
+  import SignatureEditor from '../SignatureEditor.svelte'
   import { api, type Account, type Role } from '../lib/api'
+  import { signatureOf } from '../lib/format'
   import { ROLE_NAMES, store } from '../lib/store.svelte'
 
   let editing = $state('')
@@ -11,12 +13,14 @@
   function edit (a: Account): void {
     editing = editing === a.id ? '' : a.id
     form = structuredClone($state.snapshot(a) as Account)
+    form.signatureHtml = signatureOf(a)
     aliases = a.aliases.join(', ')
   }
   async function save (): Promise<void> {
     if (!form) return
     const a = $state.snapshot(form) as Account
     a.aliases = aliases.split(/[,;\s]+/).filter(Boolean)
+    if (!a.signatureHtml) a.signature = ''
     a.roles = Object.fromEntries(Object.entries(a.roles).filter(([, v]) => v))
     if (!await store.run(() => api.updateAccount(a))) return
     editing = ''
@@ -51,7 +55,7 @@
           <label><span class="label">Alias d’envoi</span><input class="input" autocomplete="off" placeholder="autre@exemple.fr…" bind:value={aliases} /></label>
           <label><span class="label">Couleur</span><input class="color" type="color" bind:value={form.color} /></label>
         </div>
-        <label><span class="label">Signature</span><textarea class="input" bind:value={form.signature}></textarea></label>
+        <div><span class="label">Signature</span><SignatureEditor bind:html={form.signatureHtml} /></div>
         <details><summary>Dossiers spéciaux</summary>
           <div class="two">
             {#each ROLES as r (r)}

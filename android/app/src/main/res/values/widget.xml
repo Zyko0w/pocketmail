@@ -1,0 +1,7 @@
+<resources>
+    <color name="widget_back">#FFFFFF</color>
+    <color name="widget_text">#1A1A1F</color>
+    <color name="widget_dim">#5E5E6B</color>
+    <color name="widget_line">#ECECF1</color>
+    <dimen name="widget_radius">20dp</dimen>
+</resources>

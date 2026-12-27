@@ -273,6 +273,95 @@ class ScreensTest {
         assertTrue(f.last("read_all")!!.contains("Voyages"))
     }
 
+    @Test fun invitation() {
+        start()
+        text("SNCF Connect").performClick()
+        until { ui.onAllNodesWithText("Point maquettes", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        text("Ajouter à mon agenda").assertExists()
+        shot("invitation")
+        val i = eventIntent(Fake.invited.invite!!)
+        assertEquals(1_798_448_400_000, i.getLongExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, 0))
+        assertEquals("Salle 2", i.getStringExtra(android.provider.CalendarContract.Events.EVENT_LOCATION))
+    }
+
+    @Test fun signatureAvecLogo() {
+        val pixel = "<img src=\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\" alt=\"\" width=\"1\">"
+        val signed = Fake.sample.accounts[0].signed("Camille", pixel)
+        assertEquals("<p>Camille</p><p>$pixel</p>", signed.signatureHtml)
+        assertEquals("", signed.signed("Camille", "").signatureHtml)
+        val f = start(Fake(Fake.sample.copy(accounts = listOf(signed), settings = Fake.sample.settings.copy(undoSendSecs = 0))))
+        s.write(listOf(Person("", "a@b.fr")), "Test")
+        text("Votre signature sera ajoutée").assertExists()
+        shot("signature")
+        s.send(s.stack.last() as Screen.Write)
+        until { f.last("send") != null }
+        assertTrue(f.last("send")!!.contains("Camille</p><p><img src="))
+        s.write(listOf(Person("", "a@b.fr")), "Test")
+        icon("Ne pas signer ce message").performClick()
+        ui.onAllNodesWithText("Votre signature sera ajoutée").assertCountIs(0)
+    }
+
+    @Test fun boiteRepliee() {
+        start()
+        icon("Dossiers").performClick()
+        ui.onAllNodesWithText("Voyages").assertCountIs(2)
+        text(s.config.accounts[1].title).performScrollTo().performClick()
+        ui.onAllNodesWithText("Voyages").assertCountIs(1)
+    }
+
+    /** Un second Gmail garde son propre identifiant, sans toucher à celui des réglages. */
+    @Test fun secondGmail() {
+        val f = start(Fake().apply { googleReady = true })
+        s.open(Screen.AddAccount())
+        ui.onAllNodes(hasSetTextAction())[0].performTextInput("autre@gmail.com")
+        text("Continuer").performClick()
+        until { f.last("discover") != null && !ui.onAllNodesWithText("Autre identifiant Google").fetchSemanticsNodes().isEmpty() }
+        text("Autre identifiant Google").performScrollTo().performClick()
+        val fields = ui.onAllNodes(hasSetTextAction())
+        fields[2].performScrollTo().performTextInput("id-2")
+        fields[3].performScrollTo().performTextInput("secret-2")
+        text("Se connecter avec Google").performScrollTo().performClick()
+        until { f.last("add_oauth_account") != null }
+        assertTrue(f.last("add_oauth_account")!!.contains("\"clientId\":\"id-2\""))
+        assertTrue(f.last("set_google_secret")!!.contains("\"client\":\"id-2\""))
+        assertNull(f.last("set_settings"))
+    }
+
+    @Test fun widget() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val rows = Rows(context, Api(Fake())).apply { onDataSetChanged() }
+        assertEquals(5, rows.count)
+        // Mise en page réelle, telle que le lanceur l'affichera : cadre et lignes.
+        val frame = android.view.LayoutInflater.from(context).inflate(R.layout.widget, null) as android.view.ViewGroup
+        frame.findViewById<android.view.View>(R.id.empty).visibility = android.view.View.GONE
+        frame.findViewById<android.widget.ListView>(R.id.list).adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = rows.count
+            override fun getItem(i: Int) = i
+            override fun getItemId(i: Int) = i.toLong()
+            override fun getView(i: Int, old: android.view.View?, parent: android.view.ViewGroup) = rows.getViewAt(i)!!.apply(context, parent)
+        }
+        val (w, h) = 1000 to 760
+        frame.measure(android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY), android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY))
+        frame.layout(0, 0, w, h)
+        val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        frame.draw(android.graphics.Canvas(b))
+        File("build/shots/widget.png").apply { parentFile!!.mkdirs() }.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val first = rows.getViewAt(0)!!.apply(context, frame)
+        assertEquals("Inès Caron", first.findViewById<android.widget.TextView>(R.id.who).text.toString())
+        assertNull(rows.getViewAt(99))
+    }
+
+    @Test fun surveillanceSelonLesReglages() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val shadow = org.robolectric.Shadows.shadowOf(context)
+        Listen.follow(context, Fake.sample)
+        assertNull(shadow.nextStartedService)
+        Listen.follow(context, Fake.sample.copy(settings = Fake.sample.settings.copy(instant = true)))
+        assertEquals(Listen::class.java.name, shadow.nextStartedService.component!!.className)
+        Listen.follow(context, Fake.sample.copy(settings = Fake.sample.settings.copy(instant = true, notifications = false)))
+        assertNull(shadow.nextStartedService)
+    }
+
     @Test fun ordreDesBoites() {
         val f = start()
         val (first, second) = s.config.accounts

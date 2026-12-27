@@ -57,9 +57,24 @@ fun SettingsScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding()
             }
             HorizontalDivider(color = c.line)
             Toggle("Regrouper les conversations", v.threads) { on -> s.settings { it.copy(threads = on) } }
+            val screen = LocalContext.current
+            HorizontalDivider(color = c.line)
+            Column(Modifier.padding(16.dp, 12.dp), Arrangement.spacedBy(10.dp)) {
+                Btn("Ajouter le widget à l’accueil", kind = Kind.Ghost, icon = Icons.tray) { if (!MailWidget.offer(screen)) s.say(Notice("Appuyez longuement sur l’écran d’accueil, puis « Widgets ».")) }
+                Help("Vos derniers mails non lus, sur l’écran d’accueil.")
+            }
         }
         Panel("Lecture et envoi") {
-            Toggle("Notifications", v.notifications, "Relève toutes les 15 minutes environ, pour ménager la batterie. Immédiate quand l’application est ouverte.") { on -> s.settings { it.copy(notifications = on) } }
+            val app = LocalContext.current.applicationContext as? App
+            Toggle("Notifications", v.notifications, "Relève toutes les 15 minutes environ, pour ménager la batterie. Immédiate quand l’application est ouverte.") { on -> s.settings { it.copy(notifications = on) }; app?.let { Listen.follow(it, s.config) } }
+            if (v.notifications) {
+                val context = LocalContext.current
+                Toggle("Notifications immédiates", v.instant, "Prévient dès l’arrivée du mail, application fermée. Android affiche une notification discrète en permanence, et la batterie s’use un peu plus.") { on ->
+                    s.settings { it.copy(instant = on) }
+                    app?.let { Listen.follow(it, s.config) }
+                    if (on) Listen.askBattery(context)
+                }
+            }
             HorizontalDivider(color = c.line)
             Toggle("Toujours charger les images distantes", v.remoteImages, "Déconseillé : l’expéditeur saurait quand vous ouvrez ses mails.") { on -> s.settings { it.copy(remoteImages = on) } }
             HorizontalDivider(color = c.line)
@@ -106,7 +121,7 @@ private fun AccountRow(s: State, a: Account) {
     if (open) Column(Modifier.background(c.bg).padding(16.dp), Arrangement.spacedBy(14.dp)) {
         Field(form.name, { form = form.copy(name = it) }, "Votre nom")
         Field(form.label, { form = form.copy(label = it) }, "Nom du compte", hint = a.email)
-        Field(form.signature, { form = form.copy(signature = it) }, "Signature", lines = 3)
+        SignatureFields(s, form) { form = it }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Btn("Enregistrer", enabled = form != a) { s.run { s.api.raw("update_account") { arg("account", form) }; s.say(Notice("Compte enregistré")); s.reload() } }
             Btn("Retirer", kind = Kind.Danger) {

@@ -2,9 +2,14 @@
 
 La section de la version courante est affichée dans l'application au moment de la mise à jour.
 
-## 0.2.1
+## 0.3.0
 
-- Boîtes dans l'ordre de votre choix : faites-les glisser dans la barre latérale, ou passez par « Changer l'ordre » sur téléphone.
+- Téléphone : notifications immédiates, application fermée (option dans les réglages).
+- Téléphone : widget des derniers mails non lus.
+- Signatures avec mise en forme et logo.
+- Boîtes dans l'ordre de votre choix, et repliées comme vous les avez laissées.
+- Invitations : date et lieu affichés, ajout à l'agenda en un clic.
+- Plusieurs comptes Gmail avec la fenêtre de connexion Google.
 
 ## 0.2.0
 

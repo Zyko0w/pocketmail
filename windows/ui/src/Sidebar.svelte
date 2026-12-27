@@ -15,7 +15,12 @@
   const ICONS: Partial<Record<Role, IconName>> = { ...Object.fromEntries(ROLES.map((r) => [r.role, r.icon])), all: 'envelope' }
   const ORDER: (Role | null)[] = ['inbox', 'flagged', 'drafts', 'sent', 'archive', 'all', 'junk', 'trash', null]
 
-  const closed = new SvelteSet<string>()
+  // Boîtes repliées, retrouvées au prochain lancement.
+  const closed = new SvelteSet<string>((localStorage.getItem('closed') ?? '').split(',').filter(Boolean))
+  function fold (id: string): void {
+    if (!closed.delete(id)) closed.add(id)
+    localStorage.setItem('closed', [...closed].join(','))
+  }
   const favorites = $derived((store.settings?.favorites ?? []).flatMap((s) => {
     const a = store.account(s.account)
     const f = store.folders.get(s.account)?.find((x) => x.path === s.folder)
@@ -152,7 +157,7 @@
         <div class="account" role="group" draggable={store.accounts.length > 1} oncontextmenu={(e) => boxMenu(e, a)}
           ondragstart={(e) => takeBox(e, a.id)} ondragend={() => { dragging = ''; target = null }}>
           <button type="button" class="head" aria-expanded={!closed.has(a.id)} title={store.accounts.length > 1 ? `${a.email} · faites glisser pour déplacer` : a.email}
-            onclick={() => { if (!closed.delete(a.id)) closed.add(a.id) }}>
+            onclick={() => fold(a.id)}>
             <span class="swatch" style:background={a.color}></span>
             <span class="truncate">{a.label || a.email}</span>
             {#if bad}<span class="dot bad" title={s?.message ?? 'Compte à reconnecter'}></span>{/if}

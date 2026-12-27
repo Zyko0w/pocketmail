@@ -23,6 +23,7 @@ use crate::{
     model::*,
     oauth, privacy, provider,
     rules::{self, Action, Rule},
+    sanitize,
     secrets::SecretStore,
     store::{Limits, Store},
     tls,
@@ -35,6 +36,8 @@ const FOLDERS_TTL: Duration = Duration::from_secs(300);
 /// Messages examinés au plus par appel pour les filtres appliqués localement (regex…).
 const MAX_SCAN: usize = 2_000;
 const GOOGLE_SECRET: &str = "oauth:google";
+/// Une signature part avec chaque message : logo compris, elle doit rester légère.
+const MAX_SIGNATURE: usize = 400 << 10;
 
 #[derive(Serialize, Deserialize, Default)]
 struct Secret {
@@ -96,6 +99,14 @@ pub struct MailService {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn google_secret(client: &str) -> String {
+    if client.is_empty() {
+        GOOGLE_SECRET.into()
+    } else {
+        format!("{GOOGLE_SECRET}:{client}")
+    }
 }
 
 fn secret_key(id: &str) -> String {
@@ -360,7 +371,7 @@ impl MailService {
     pub async fn discover(&self, email: &str) -> Result<provider::Provider> {
         let mut p = provider::discover(&self.http, email).await?;
         for &kind in &p.auth {
-            if kind != AuthKind::Password && !self.oauth_client(kind)?.id.is_empty() {
+            if kind != AuthKind::Password && !self.oauth_client(kind, "")?.id.is_empty() {
                 p.ready.push(kind);
             }
         }
@@ -405,7 +416,7 @@ impl MailService {
         account: Account,
         open: impl FnOnce(&str) -> Result<()>,
     ) -> Result<Account> {
-        let client = self.oauth_client(account.auth)?;
+        let client = self.oauth_client(account.auth, &account.client_id)?;
         let t = oauth::authorize(&self.http, &client, &account.email, open).await?;
         let refresh = t.refresh_token.ok_or_else(|| {
             Error::invalid("Le service n'a pas accordé d'accès durable. Réessayez.")
@@ -464,9 +475,16 @@ impl MailService {
     }
 
     /// Met à jour nom, couleur, signature, alias… Changer de serveur impose une reconnexion.
-    pub fn update_account(&self, account: Account) -> Result<()> {
+    pub fn update_account(&self, mut account: Account) -> Result<()> {
         tls::check(&account.imap)?;
         tls::check(&account.smtp)?;
+        if account.signature_html.len() > MAX_SIGNATURE {
+            return Err(Error::invalid("Signature trop lourde : réduisez l'image."));
+        }
+        if !account.signature_html.is_empty() {
+            account.signature_html = sanitize::for_compose(&account.signature_html);
+            account.signature = sanitize::to_text(&account.signature_html);
+        }
         let id = account.id.clone();
         self.config.update(|c| {
             let a = c
@@ -497,6 +515,14 @@ impl MailService {
 
     pub fn remove_account(&self, id: &str) -> Result<()> {
         self.secrets.delete(&secret_key(id))?;
+        let client = self
+            .config
+            .account(id)
+            .map_or_else(|_| String::new(), |a| a.client_id);
+        let shared = |a: &Account| a.id != id && a.client_id == client;
+        if !client.is_empty() && !self.config.get().accounts.iter().any(shared) {
+            self.secrets.delete(&google_secret(&client))?;
+        }
         self.config.update(|c| {
             c.accounts.retain(|a| a.id != id);
             c.rules.retain(|r| r.account.as_deref() != Some(id));
@@ -533,8 +559,10 @@ impl MailService {
         })
     }
 
-    pub fn set_google_secret(&self, secret: &str) -> Result<()> {
-        self.secrets.set(GOOGLE_SECRET, secret.trim())
+    /// Code secret d'une application Google : celle des réglages (`client` vide) ou celle d'un
+    /// compte, car une application « Personnel » de Google ne sert qu'à un seul compte.
+    pub fn set_google_secret(&self, client: &str, secret: &str) -> Result<()> {
+        self.secrets.set(&google_secret(client), secret.trim())
     }
 
     pub fn set_rules(&self, rules: Vec<Rule>) -> Result<()> {
@@ -545,7 +573,14 @@ impl MailService {
         })
     }
 
-    fn oauth_client(&self, kind: AuthKind) -> Result<oauth::Client> {
+    fn oauth_client(&self, kind: AuthKind, own: &str) -> Result<oauth::Client> {
+        if kind == AuthKind::Google && !own.is_empty() {
+            return Ok(oauth::Client {
+                kind,
+                id: own.into(),
+                secret: self.secrets.get(&google_secret(own))?,
+            });
+        }
         let s = self.config.get().settings;
         // Sans identifiant personnel dans les réglages : celui intégré à la compilation.
         if let Some(c) = oauth::built_in(kind)
@@ -606,7 +641,12 @@ impl MailService {
             .secret(&account.id)?
             .refresh
             .ok_or(Error::NeedsReauth)?;
-        let new = oauth::refresh(&self.http, &self.oauth_client(account.auth)?, &refresh).await?;
+        let new = oauth::refresh(
+            &self.http,
+            &self.oauth_client(account.auth, &account.client_id)?,
+            &refresh,
+        )
+        .await?;
         if let Some(rotated) = new.refresh_token.filter(|r| *r != refresh) {
             let raw = serde_json::to_string(&Secret {
                 password: None,
@@ -2080,6 +2120,12 @@ impl MailService {
         if let Some(s) = self.secrets.get(GOOGLE_SECRET)? {
             secrets.insert(GOOGLE_SECRET.into(), s);
         }
+        for a in config.accounts.iter().filter(|a| !a.client_id.is_empty()) {
+            let key = google_secret(&a.client_id);
+            if let Some(s) = self.secrets.get(&key)? {
+                secrets.insert(key, s);
+            }
+        }
         // Sans ses clés, le nouvel appareil ne pourrait pas lire les messages chiffrés.
         for name in self.own_key_names() {
             if let Some(s) = self.secrets.get(&name)? {
@@ -2119,7 +2165,11 @@ impl MailService {
             .filter(|a| !present.contains(&a.email.to_lowercase()))
             .collect();
         for (key, value) in &bundle.secrets {
-            if key == GOOGLE_SECRET || fresh.iter().any(|a| secret_key(&a.id) == *key) {
+            let wanted = |a: &Account| {
+                secret_key(&a.id) == *key
+                    || (!a.client_id.is_empty() && google_secret(&a.client_id) == *key)
+            };
+            if key == GOOGLE_SECRET || fresh.iter().any(wanted) {
                 self.secrets.set(key, value)?;
             }
         }

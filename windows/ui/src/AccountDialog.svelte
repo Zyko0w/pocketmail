@@ -22,9 +22,12 @@
   let error = $state('')
   let clientId = $state('')
   let clientSecret = $state('')
+  // Une application Google « Personnel » ne sert qu'au compte qui l'a créée : un second Gmail a la sienne.
+  let own = $state(false)
 
   const kinds = $derived(provider?.auth ?? ['password' as const])
-  const needsClient = $derived(how !== 'password' && provider !== null && !provider.ready.includes(how))
+  const first = $derived(how !== 'password' && provider !== null && !provider.ready.includes(how) && !old?.clientId)
+  const needsClient = $derived(first || (own && how === 'google'))
   const NAMES: Record<AuthKind, string> = { password: 'Mot de passe', google: 'Google', microsoft: 'Microsoft' }
 
   async function attempt (f: () => Promise<void>): Promise<void> {
@@ -46,13 +49,14 @@
   const connect = (): Promise<void> => attempt(async () => {
     if (needsClient) {
       const id = clientId.trim()
-      if (how === 'google') await api.setGoogleSecret(clientSecret.trim())
-      await store.saveSettings(how === 'google' ? { googleClientId: id } : { microsoftClientId: id })
+      if (how === 'google') await api.setGoogleSecret(own ? id : '', clientSecret.trim())
+      if (!own) await store.saveSettings(how === 'google' ? { googleClientId: id } : { microsoftClientId: id })
     }
     const account: Account = {
-      ...(old ?? { id: '', label: '', color: COLORS[store.accounts.length % COLORS.length] ?? '', signature: '', aliases: [], roles: {}, enabled: true }),
+      ...(old ?? { id: '', label: '', color: COLORS[store.accounts.length % COLORS.length] ?? '', signature: '', signatureHtml: '', clientId: '', aliases: [], roles: {}, enabled: true }),
       email: email.trim(), name: name.trim(), username: username.trim(), auth: how, needsAuth: false,
-      imap: $state.snapshot(imap), smtp: $state.snapshot(smtp)
+      imap: $state.snapshot(imap), smtp: $state.snapshot(smtp),
+      ...(own && how === 'google' ? { clientId: clientId.trim() } : {})
     }
     if (how === 'password') await api.addPasswordAccount(account, password)
     else await api.addOauthAccount(account)
@@ -99,13 +103,16 @@
         {/if}
       {:else if needsClient}
         <div class="setup">
-          <p class="help"><b>Première fois :</b> {NAMES[how]} exige un identifiant d’application gratuit, à créer une seule fois. Il sera repris dans vos exports.
+          <p class="help">{#if own}<b>Autre compte Gmail :</b> créez son identifiant dans le mode Personnel de Google, connecté avec {email.trim()}.{:else}<b>Première fois :</b> {NAMES[how]} exige un identifiant d’application gratuit, à créer une seule fois. Il sera repris dans vos exports.{/if}
             <button type="button" class="link" onclick={() => store.run(() => api.openUrl(`https://github.com/Zyko0w/pocketmail/blob/main/docs/connexion-${how}.md`))}>Voir le guide</button></p>
           <input class="input mono" aria-label="Identifiant client" placeholder="Identifiant client…" autocomplete="off" spellcheck="false" required bind:value={clientId} />
           {#if how === 'google'}<input class="input mono" type="password" aria-label="Code secret client" placeholder="Code secret client…" autocomplete="off" required bind:value={clientSecret} />{/if}
         </div>
       {:else}
         <p class="help">Votre navigateur va s’ouvrir. Choisissez votre compte {NAMES[how]}, acceptez, et il s’ajoute ici tout seul. Pocket Mail ne voit jamais votre mot de passe.</p>
+      {/if}
+      {#if how === 'google' && !first}
+        <label class="own"><input type="checkbox" bind:checked={own} /> <span>Utiliser un autre identifiant Google <span class="muted">· nécessaire pour un deuxième Gmail en mode Personnel</span></span></label>
       {/if}
 
       <details bind:open={manual}>
@@ -138,6 +145,7 @@
   form { display: grid; gap: 16px; padding: 24px; }
   header { display: flex; align-items: center; justify-content: space-between; }
   .segmented { justify-self: start; }
+  .own { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; }
   .link { padding: 0; border: 0; background: transparent; color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
   .setup { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
   summary { color: var(--text-muted); font-size: 13px; cursor: pointer; }

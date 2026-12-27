@@ -40,7 +40,7 @@ class Fake(private var config: Config = sample) : Engine {
             "own_keys" -> ok(listOf(Key("camille@gmail.com", "pgp", "0F1E2D3C4B5A69788796A5B4C3D2E1F000112233", "Camille")))
             "contact_keys" -> ok(listOf(Key("lea@client.fr", "pgp", "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678", "Léa Robin", verified = true)))
             "cached" -> ok(emptyList<Row>())
-            "message" -> ok(if (text.contains("\"uid\":95")) phishing else message)
+            "message" -> ok(if (text.contains("\"uid\":95")) phishing else if (text.contains("\"uid\":99")) invited else message)
             "save_draft" -> ok(MsgRef("a", "Drafts", 7))
             "suggest" -> ok(listOf(Person("Inès Caron", "ines@studio-nord.fr")))
             "discover" -> ok(Provider(if (a["email"]!!.jsonPrimitive.content.endsWith("gmail.com")) "Gmail" else "Studio Nord", Server("imap.gmail.com"), Server("smtp.gmail.com", 465), "moi", google, hint = "Gmail demande un mot de passe d’application.", helpUrl = "https://myaccount.google.com/apppasswords", ready = if (googleReady) listOf("google") else emptyList()))
@@ -67,6 +67,7 @@ class Fake(private var config: Config = sample) : Engine {
             Row(account, "INBOX", 100L - i, if (i < 8) from else Person("Atelier n° $i"), listOf(Person("Camille", "camille@gmail.com"), Person("Hugo Petit", "hugo@studio-nord.fr")), subject = if (i < 8) subject else "$subject ($i)", date = NOW - i * 7200, messageId = "m$i", references = if (i == 0) listOf("m2") else emptyList(), hasAttachments = i % 4 == 0, seen = i > 4, flagged = i == 4, answered = i == 7, tags = if (i == 0) listOf("\$label2") else emptyList())
         }
         val message = Message(security = Seal("pgp", encrypted = true, trust = "known", signer = listOf("ines@studio-nord.fr")), text = "Bonjour Camille,\n\nVoici les maquettes de la page d’accueil. La version B me semble la plus claire, surtout sur téléphone.\n\nOn en parle demain à 10 h ?\n\nInès", attachments = listOf(Attachment("2", "maquettes-v3.pdf", "application/pdf", 2_400_000)), dmarc = "pass")
+        val invited = Message(text = "Bonjour,\n\nRendez-vous lundi.", invite = Invite("Point maquettes", When("2026-12-28T10:00:00", "Europe/Paris"), When("2026-12-28T11:00:00", "Europe/Paris"), "Salle 2", "Inès Caron", part = "p3"))
         val phishing = Message(text = "Cliquez vite.", blockedImages = 3, dmarc = "fail")
     }
 }

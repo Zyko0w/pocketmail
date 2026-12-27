@@ -6,13 +6,13 @@ export type AuthKind = 'password' | 'google' | 'microsoft'
 export interface Server { host: string, port: number, security: 'tls' | 'starttls' | 'none' }
 export interface Account {
   id: string, email: string, name: string, label: string, color: string, username: string, auth: AuthKind
-  imap: Server, smtp: Server, signature: string, aliases: string[], roles: Record<string, string>
+  imap: Server, smtp: Server, signature: string, signatureHtml: string, clientId: string, aliases: string[], roles: Record<string, string>
   enabled: boolean, needsAuth: boolean
 }
 export interface Settings {
   theme: 'system' | 'light' | 'dark', density: 'comfortable' | 'compact', layout: 'columns' | 'rows'
   threads: boolean, remoteImages: boolean, trustedSenders: string[], markReadSecs: number, undoSendSecs: number
-  notifications: boolean, closeToTray: boolean, googleClientId: string, microsoftClientId: string
+  notifications: boolean, instant: boolean, closeToTray: boolean, googleClientId: string, microsoftClientId: string
   mcp: { enabled: boolean, organize: boolean, send: 'off' | 'drafts' | 'send', hiddenAccounts: string[] }
   tags: Tag[], templates: Template[], favorites: Source[], watched: Source[]
   keepDays: number, keepMb: number, cleanLinks: boolean, checkUpdates: boolean, sidebarWidth: number, listWidth: number
@@ -54,8 +54,11 @@ export interface Attachment { part: string, name: string, mime: string, size: nu
 export interface MessageView extends Row {
   replyTo: Person[], html: string | null, text: string, attachments: Attachment[], blockedImages: number
   unsubscribe: { url: string | null, mailto: string | null, oneClick: boolean } | null, dmarc: string | null
-  bcc: Person[], lookalike: string | null, security: Seal | null
+  bcc: Person[], lookalike: string | null, security: Seal | null, invite: Invite | null
 }
+/** Date telle qu'écrite dans l'invitation ; sans fuseau, c'est l'heure du lecteur. */
+export interface When { local: string, zone: string | null }
+export interface Invite { title: string, start: When, end: When | null, place: string, organizer: string, cancelled: boolean, repeats: boolean, part: string }
 export interface Query {
   text?: string, from?: string, to?: string, subject?: string, body?: string, since?: string, before?: string
   unread?: boolean, flagged?: boolean, attachments?: boolean, tag?: string, regex?: string
@@ -95,7 +98,7 @@ export const api = {
   removeAccount: (id: string) => invoke('remove_account', { id }),
   reconnect: () => invoke('reconnect'),
   setSettings: (settings: Settings) => invoke('set_settings', { settings }),
-  setGoogleSecret: (secret: string) => invoke('set_google_secret', { secret }),
+  setGoogleSecret: (client: string, secret: string) => invoke('set_google_secret', { client, secret }),
   setRules: (rules: Rule[]) => invoke('set_rules', { rules }),
   runRules: (sources: Source[]) => invoke<{ moved: number, problems: string[] }>('run_rules', { sources }),
   tryRule: (rule: Rule) => invoke<Row[]>('try_rule', { rule }),

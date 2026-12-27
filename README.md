@@ -33,7 +33,7 @@ Gmail, Outlook, Yahoo, iCloud, Orange, Free, SFR et toute adresse IMAP, dans une
 
 ### Au bon moment
 
-Remettez un mail à plus tard, programmez un envoi, annulez une suppression ou un message parti trop vite.
+Notifications immédiates sur PC et téléphone, widget Android. Remettez un mail à plus tard, programmez un envoi, annulez un message parti trop vite.
 
 <p align="center">
   <img src="docs/images/telephone.jpg" alt="Sur Android : liste, dossiers, conversation et ménage">

@@ -5,12 +5,12 @@ import type { Account, Folder, Later, MsgRef, OwnKey, Query, Role, Row, Settings
 const server = (host: string, port: number) => ({ host, port, security: 'tls' as const })
 const account = (id: string, email: string, label: string, color: string): Account => ({
   id, email, name: 'Camille Martin', label, color, username: email, auth: 'password', imap: server(`imap.${email.split('@')[1]}`, 993),
-  smtp: server(`smtp.${email.split('@')[1]}`, 465), signature: 'Camille', aliases: [], roles: {}, enabled: true, needsAuth: false
+  smtp: server(`smtp.${email.split('@')[1]}`, 465), signature: 'Camille', signatureHtml: '', clientId: '', aliases: [], roles: {}, enabled: true, needsAuth: false
 })
 const accounts = [account('a', 'camille@gmail.com', 'Perso', '#2f6af5'), account('b', 'c.martin@studio-nord.fr', 'Studio Nord', '#e59a2f')]
 const settings: Settings = {
   theme: (new URLSearchParams(location.search).get('theme') ?? 'dark') as Settings['theme'], density: 'comfortable', layout: 'columns', threads: true,
-  remoteImages: false, trustedSenders: [], markReadSecs: 1, undoSendSecs: 10, notifications: true, closeToTray: true, googleClientId: '', microsoftClientId: '',
+  remoteImages: false, trustedSenders: [], markReadSecs: 1, undoSendSecs: 10, notifications: true, instant: false, closeToTray: true, googleClientId: '', microsoftClientId: '',
   mcp: { enabled: true, organize: true, send: 'drafts', hiddenAccounts: [] },
   tags: [['$label1', 'Important', '#e5484d'], ['$label2', 'Travail', '#e08a1e'], ['$label3', 'Personnel', '#1f9d61'], ['$label4', 'À faire', '#2b8fd0'], ['$label5', 'Plus tard', '#b04fd1']].map(([id, name, color]) => ({ id, name, color }) as Tag),
   templates: [{ id: 't', name: 'Accusé de réception', subject: 'Bien reçu', html: '<p>Bonjour,</p><p>Bien reçu, je reviens vers vous.</p>' }],
@@ -53,6 +53,7 @@ export function installDemo (): void {
       const r = rows.find(is(message)) as Row
       const bank = r.from.name === 'Banque'
       return { ...r, replyTo: [], html: bank ? '<p>Cliquez : <a href="https://voleur.example/x">www.banque.fr</a></p>' : html, text: '', blockedImages: r.isList ? 3 : 0, unsubscribe: r.isList ? { url: 'https://lettre.design/x', mailto: null, oneClick: true } : null, dmarc: bank ? 'fail' : 'pass', bcc: [], lookalike: r.from.name === 'Maman' ? 'maman.martin@free.fr' : null,
+        invite: r.from.name === 'Inès Caron' ? { title: 'Point maquettes', start: { local: '2026-12-28T10:00:00', zone: 'Europe/Paris' }, end: { local: '2026-12-28T11:00:00', zone: 'Europe/Paris' }, place: 'Salle 2', organizer: 'Inès Caron', cancelled: false, repeats: false, part: '4' } : null,
         security: r.from.name === 'Léa Robin' ? { scheme: 'pgp', encrypted: true, trust: 'known', signer: [r.from.email], fingerprint: 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678', issuer: 'Léa Robin', error: null } : r.from.name === 'Hugo Petit' ? { scheme: 'smime', encrypted: false, trust: 'changed', signer: [r.from.email], fingerprint: '99', issuer: 'Autorité', error: null } : null,
         attachments: r.hasAttachments ? [{ part: '2', name: 'maquettes-v3.pdf', mime: 'application/pdf', size: 2_400_000, inline: false }, { part: '3', name: 'capture.png', mime: 'image/png', size: 40_000, inline: false }] : [] }
     },

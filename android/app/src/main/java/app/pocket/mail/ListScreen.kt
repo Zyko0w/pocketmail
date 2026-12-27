@@ -156,18 +156,23 @@ private fun Folders(s: State, close: () -> Unit, order: () -> Unit, options: (Vi
             }
             repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
         }
+        // Boîtes repliées, retrouvées au prochain lancement.
+        val prefs = LocalContext.current.getSharedPreferences("ui", Context.MODE_PRIVATE)
+        var closed by remember { mutableStateOf(prefs.getStringSet("closed", emptySet()).orEmpty().toSet()) }
         for (a in s.config.accounts) {
-            Row(Modifier.padding(12.dp, 10.dp, 0.dp, 0.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+            val shut = a.id in closed
+            Row(Modifier.padding(top = 10.dp).clip(radius).clickable(onClickLabel = if (shut) "Déplier" else "Replier") { closed = if (shut) closed - a.id else closed + a.id; prefs.edit().putStringSet("closed", closed).apply() }.padding(start = 12.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(tint(a.color)))
                 Text(a.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (s.config.accounts.size > 1 && a == s.config.accounts.first()) Tap(Icons.arrowsDownUp, "Changer l’ordre des boîtes") { close(); order() }
+                Ic(if (shut) Icons.caretRight else Icons.caretDown, if (shut) "Boîte repliée" else null, size = 14.dp, tint = c.dim)
                 Tap(Icons.plus, "Nouveau dossier dans ${a.title}") { close(); s.newFolder(a.id) }
             }
             val off = s.offline[a.id]
             if (a.needsAuth || off?.code == "auth" || off?.code == "needs_reauth") Line(Icons.warning, "Reconnecter", tint = c.warn, onClick = { close(); s.open(Screen.AddAccount(a)) })
             else if (off != null) Help(off.message ?: "Hors ligne", Modifier.padding(horizontal = 12.dp))
             val order = ROLES.keys.toList()
-            for (f in s.folders[a.id].orEmpty().filter { it.selectable }.sortedWith(compareBy({ order.indexOf(it.role).let { i -> if (i < 0) 99 else i } }, { it.segments.joinToString("/") }))) {
+            if (!shut) for (f in s.folders[a.id].orEmpty().filter { it.selectable }.sortedWith(compareBy({ order.indexOf(it.role).let { i -> if (i < 0) 99 else i } }, { it.segments.joinToString("/") }))) {
                 val on = s.view == View.Path(a.id, f.path)
                 Line(ROLES[f.role]?.second ?: Icons.folder, f.title, on, onClick = { close(); s.go(View.Path(a.id, f.path)) }, onLong = { close(); options(View.Path(a.id, f.path), f.title) }) { if (f.unread > 0 && f.role !in setOf("trash", "sent", "drafts")) Count(f.unread, on) }
             }

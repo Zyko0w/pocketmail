@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
             // Après une absence, les connexions sont sans doute mortes : autant en ouvrir de neuves.
             if (left > 0 && away > 60_000) app.api.raw("reset")
             app.api.raw("watch") { arg("on", true) }
+            app.scope.launchWhenReady(app.state) { Listen.follow(app, app.state.config) }
             if (app.state.ready) app.state.refresh()
         }
         clock = app.scope.launch {
@@ -103,7 +104,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Hors écran, plus aucune connexion ouverte : la relève périodique prend le relais. */
+    /** Hors écran, plus aucune connexion ouverte, sauf notifications immédiates : la relève périodique prend le relais. */
     override fun onStop() {
         super.onStop()
         app.visible = false
@@ -111,7 +112,8 @@ class MainActivity : ComponentActivity() {
         left = SystemClock.elapsedRealtime()
         app.state.flush()
         app.state.sending?.takeIf { it.isActive }?.let { job -> app.scope.launch { Hold.during(app, "Envoi du message…") { job.join() } } }
-        app.state.run { app.api.raw("watch") { arg("on", false) } }
+        if (!app.listening) app.state.run { app.api.raw("watch") { arg("on", false) } }
+        MailWidget.refresh(app)
     }
 }
 

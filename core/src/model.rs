@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::invite::Invite;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Security {
@@ -57,7 +59,14 @@ pub struct Account {
     pub imap: Server,
     pub smtp: Server,
     #[serde(default)]
+    /// Texte simple. Avec une signature mise en forme, sa version texte.
     pub signature: String,
+    /// Signature mise en forme, images comprises ; vide, `signature` fait foi.
+    #[serde(default)]
+    pub signature_html: String,
+    /// Identifiant d'application propre à ce compte ; vide, celui des réglages.
+    #[serde(default)]
+    pub client_id: String,
     /// Autres adresses utilisables comme expéditeur.
     #[serde(default)]
     pub aliases: Vec<String>,
@@ -143,6 +152,8 @@ pub struct Settings {
     pub mark_read_secs: u32,
     pub undo_send_secs: u32,
     pub notifications: bool,
+    /// Téléphone : rester connecté pour prévenir dès l'arrivée, au lieu d'une relève régulière.
+    pub instant: bool,
     pub close_to_tray: bool,
     pub google_client_id: String,
     pub microsoft_client_id: String,
@@ -176,6 +187,7 @@ impl Default for Settings {
             mark_read_secs: 1,
             undo_send_secs: 10,
             notifications: true,
+            instant: false,
             close_to_tray: true,
             google_client_id: String::new(),
             microsoft_client_id: String::new(),
@@ -286,6 +298,7 @@ pub struct MessageView {
     pub lookalike: Option<String>,
     /// Présent si le message est chiffré ou signé.
     pub security: Option<Seal>,
+    pub invite: Option<Invite>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

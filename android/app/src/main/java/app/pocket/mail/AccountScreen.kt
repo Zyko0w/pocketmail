@@ -62,7 +62,10 @@ fun AccountScreen(s: State, old: Account?) {
     var clientId by remember { mutableStateOf("") }
     var clientSecret by remember { mutableStateOf("") }
     val settings = s.config.settings
-    val needsClient = how != "password" && how !in p?.ready.orEmpty()
+    // Une application Google « Personnel » ne sert qu'au compte qui l'a créée : un second Gmail a la sienne.
+    var own by remember { mutableStateOf(false) }
+    val first = how != "password" && how !in p?.ready.orEmpty() && old?.clientId.isNullOrEmpty()
+    val needsClient = first || (own && how == "google")
 
     // Portée de l'application : la connexion se poursuit pendant le passage dans le navigateur.
     fun attempt(f: suspend () -> Unit) {
@@ -77,12 +80,14 @@ fun AccountScreen(s: State, old: Account?) {
     }
     fun connect() = attempt {
         if (needsClient) {
-            val next = settings.run { if (how == "google") copy(googleClientId = clientId.trim()) else copy(microsoftClientId = clientId.trim()) }
-            if (how == "google") s.api.raw("set_google_secret") { arg("secret", clientSecret.trim()) }
-            s.api.raw("set_settings") { arg("settings", next) }
-            s.config = s.config.copy(settings = next)
+            if (how == "google") s.api.raw("set_google_secret") { arg("client", if (own) clientId.trim() else ""); arg("secret", clientSecret.trim()) }
+            if (!own) {
+                val next = settings.run { if (how == "google") copy(googleClientId = clientId.trim()) else copy(microsoftClientId = clientId.trim()) }
+                s.api.raw("set_settings") { arg("settings", next) }
+                s.config = s.config.copy(settings = next)
+            }
         }
-        val a = (old ?: Account(color = COLORS[s.config.accounts.size % COLORS.size])).copy(email = email.trim(), name = name.trim(), username = user.trim(), auth = how, imap = imap, smtp = smtp, needsAuth = false)
+        val a = (old ?: Account(color = COLORS[s.config.accounts.size % COLORS.size])).copy(email = email.trim(), name = name.trim(), username = user.trim(), auth = how, imap = imap, smtp = smtp, needsAuth = false).let { if (own && how == "google") it.copy(clientId = clientId.trim()) else it }
         if (how == "password") s.api.raw("add_password_account") { arg("account", a); arg("password", password) } else {
             Hold.during(context.applicationContext, "Connexion en cours…") { s.api.raw("add_oauth_account") { arg("account", a) } }
         }
@@ -108,12 +113,13 @@ fun AccountScreen(s: State, old: Account?) {
                     if (found.hint.isNotEmpty()) Column { Help(found.hint); found.helpUrl?.let { TextButton({ open(it) }) { Text("Ouvrir la page", color = c.accentText) } } }
                 } else if (needsClient) {
                     Column {
-                        Help("Première fois : un identifiant d’application gratuit est nécessaire, à créer une seule fois. S’il est déjà réglé sur votre PC, importez plutôt vos comptes.")
+                        Help(if (own) "Autre compte Gmail : créez son identifiant dans le mode Personnel de Google, connecté avec ${email.trim()}." else "Première fois : un identifiant d’application gratuit est nécessaire, à créer une seule fois. S’il est déjà réglé sur votre PC, importez plutôt vos comptes.")
                         TextButton({ open("$GUIDES$how.md") }) { Text("Voir le guide", color = c.accentText) }
                     }
                     Field(clientId, { clientId = it }, "Identifiant client", options = SecretKeys)
                     if (how == "google") Field(clientSecret, { clientSecret = it }, "Code secret client", secret = Secret, options = SecretKeys)
                 } else Help("Votre navigateur va s’ouvrir. Choisissez votre compte, acceptez, puis revenez ici : il sera ajouté.")
+                if (how == "google" && !first) Toggle("Autre identifiant Google", own, "Nécessaire pour un deuxième Gmail en mode Personnel.") { own = it }
                 Text(if (manual) "Masquer les serveurs" else "Serveurs · ${found.name}", Modifier.clickable { manual = !manual }.padding(vertical = 6.dp), color = c.muted)
                 if (manual) {
                     ServerFields("Réception (IMAP)", imap) { imap = it }

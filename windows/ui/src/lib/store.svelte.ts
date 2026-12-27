@@ -6,7 +6,7 @@ import {
   type MsgRef, type Pending, type Person, type Picked, type Role, type Row, type Rule, type Settings, type Source, type Tag
 } from './api'
 import type { IconName } from './icons'
-import { emptyDraft, escapeHtml, key, moments, parsePeople, parseSearch, ref, soonDate } from './format'
+import { emptyDraft, escapeHtml, key, moments, parsePeople, parseSearch, ref, signatureOf, soonDate } from './format'
 
 export type View = { kind: 'role', role: Role } | { kind: 'folder', account: string, path: string }
 export interface Toast { id: number, text: string, bad?: boolean, action?: { label: string, run: () => void } }
@@ -522,7 +522,7 @@ class Store {
     const a = (v.kind === 'folder' ? this.account(v.account) : undefined) ?? this.accounts[0]
     if (!a) { this.adding = true; return }
     const d = emptyDraft(a.id, a.email)
-    const sign = a.signature ? `<p>${escapeHtml(a.signature).replaceAll('\n', '<br>')}</p>` : ''
+    const sign = signatureOf(a)
     const body = more.body ? `<p>${escapeHtml(more.body).replace(/\r?\n/g, '<br>')}</p>` : '<p><br></p>'
     this.edit({ draft: { ...d, to, cc: more.cc ?? [], subject, html: `${body}${sign}` }, files: [] })
   }

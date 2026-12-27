@@ -118,3 +118,39 @@ fun reply(row: Row, m: Message, mode: String, me: Account): Pair<Draft, String> 
     )
     return draft to paragraphs("Le ${fullDate(row.date)}, ${row.from.who} a écrit :") + "<blockquote>$body</blockquote>"
 }
+
+/** Instant d'une date d'invitation. Un fuseau inconnu vaut celui du téléphone. */
+fun instant(w: When): java.time.ZonedDateTime {
+    if (w.local.length == 10) return LocalDate.parse(w.local).atStartOfDay(ZoneId.systemDefault())
+    val zone = w.zone?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: ZoneId.systemDefault()
+    return java.time.LocalDateTime.parse(w.local).atZone(zone).withZoneSameInstant(ZoneId.systemDefault())
+}
+
+fun inviteDates(i: Invite): String = runCatching {
+    val day = pattern("EEEE d MMMM yyyy")
+    val hour = pattern("HH:mm")
+    val whole = i.start.local.length == 10
+    val from = instant(i.start)
+    // La fin d'une journée entière est exclue.
+    val to = i.end?.let { instant(it).minusDays(if (whole) 1 else 0) }
+    val same = to == null || to.toLocalDate() == from.toLocalDate()
+    when {
+        whole && same -> "${from.format(day)}, toute la journée"
+        whole -> "du ${from.format(day)} au ${to!!.format(day)}"
+        same -> "${from.format(day)}, ${from.format(hour)}" + if (to != null && to > from) " – ${to.format(hour)}" else ""
+        else -> "du ${from.format(day)}, ${from.format(hour)} au ${to!!.format(day)}, ${to.format(hour)}"
+    }
+}.getOrDefault("Date illisible")
+
+/** Ouvre l'agenda du téléphone, événement prérempli : aucune permission nécessaire. */
+fun eventIntent(i: Invite): android.content.Intent {
+    val whole = i.start.local.length == 10
+    // Pour l'agenda, une journée entière va de minuit à minuit en temps universel.
+    fun ms(w: When) = if (whole) LocalDate.parse(w.local.take(10)).atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli() else instant(w).toInstant().toEpochMilli()
+    return android.content.Intent(android.content.Intent.ACTION_INSERT, android.provider.CalendarContract.Events.CONTENT_URI)
+        .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, ms(i.start))
+        .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, i.end?.let(::ms) ?: (ms(i.start) + if (whole) 86_400_000 else 3_600_000))
+        .putExtra(android.provider.CalendarContract.EXTRA_EVENT_ALL_DAY, whole)
+        .putExtra(android.provider.CalendarContract.Events.TITLE, i.title)
+        .putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, i.place)
+}

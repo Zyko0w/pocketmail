@@ -14,6 +14,8 @@ Sans nom de domaine, sans validation et sans reconnexion régulière ([aide de G
 4. Copiez l'identifiant client et le code secret, que Google n'affiche qu'une fois.
 5. Dans Pocket Mail, ajoutez votre adresse, choisissez **Google** et collez les deux valeurs. Elles suivent dans vos exports.
 
+**Un deuxième Gmail ?** Refaites ces étapes, connecté avec cette autre adresse. Dans Pocket Mail, cochez **Utiliser un autre identifiant Google** avant de coller les valeurs.
+
 ## Pour tout le monde : une application publiée
 
 Google exige alors une page d'accueil et une politique de confidentialité sur un domaine à vous ([conditions](https://support.google.com/cloud/answer/15549049)). Sans validation, il affiche un avertissement et limite l'application à 100 personnes. En mode « Test », la connexion est coupée tous les 7 jours.

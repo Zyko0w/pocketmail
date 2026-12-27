@@ -10,7 +10,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class Account(
     val id: String = "", val email: String = "", val name: String = "", val label: String = "", val color: String = "",
     val username: String = "", val auth: String = "password", val imap: Server = Server(), val smtp: Server = Server(port = 465),
-    val signature: String = "", val aliases: List<String> = emptyList(), val roles: Map<String, String> = emptyMap(),
+    val signature: String = "", val signatureHtml: String = "", val clientId: String = "", val aliases: List<String> = emptyList(), val roles: Map<String, String> = emptyMap(),
     val enabled: Boolean = true, val needsAuth: Boolean = false,
 ) { val title get() = label.ifBlank { email } }
 
@@ -25,7 +25,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class Settings(
     val theme: String = "system", val density: String = "comfortable", val layout: String = "columns", val threads: Boolean = true,
     val remoteImages: Boolean = false, val trustedSenders: List<String> = emptyList(), val markReadSecs: Int = 1, val undoSendSecs: Int = 10,
-    val notifications: Boolean = true, val closeToTray: Boolean = true, val googleClientId: String = "", val microsoftClientId: String = "",
+    val notifications: Boolean = true, val instant: Boolean = false, val closeToTray: Boolean = true, val googleClientId: String = "", val microsoftClientId: String = "",
     val mcp: Mcp = Mcp(), val tags: List<Tag> = emptyList(), val templates: List<Template> = emptyList(),
     val favorites: List<Source> = emptyList(), val watched: List<Source> = emptyList(), val keepDays: Int = 7, val keepMb: Int = 200,
     val cleanLinks: Boolean = true, val checkUpdates: Boolean = true, val sidebarWidth: Int = 240, val listWidth: Int = 400,
@@ -89,7 +89,14 @@ import kotlinx.serialization.Serializable
 @Serializable data class Message(
     val references: List<String> = emptyList(), val messageId: String = "", val replyTo: List<Person> = emptyList(), val html: String? = null,
     val text: String = "", val attachments: List<Attachment> = emptyList(), val blockedImages: Int = 0, val unsubscribe: Unsubscribe? = null,
-    val dmarc: String? = null, val bcc: List<Person> = emptyList(), val lookalike: String? = null, val security: Seal? = null, val seen: Boolean = false,
+    val dmarc: String? = null, val bcc: List<Person> = emptyList(), val lookalike: String? = null, val security: Seal? = null, val seen: Boolean = false, val invite: Invite? = null,
+)
+
+/** Date telle qu'écrite dans l'invitation ; sans fuseau, c'est l'heure du lecteur. */
+@Serializable data class When(val local: String, val zone: String? = null)
+@Serializable data class Invite(
+    val title: String = "", val start: When, val end: When? = null, val place: String = "", val organizer: String = "",
+    val cancelled: Boolean = false, val repeats: Boolean = false, val part: String = "",
 )
 
 @Serializable data class Query(

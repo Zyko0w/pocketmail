@@ -58,4 +58,19 @@ class DeviceTest {
         assertEquals("https://pirate.example/x", got!!.first)
         assertEquals("banque.fr" to "pirate.example", deceptive(got!!.second, got!!.first))
     }
+
+    /** Le type de service et ses permissions ne sont contrôlés que par un vrai Android. */
+    @Suppress("DEPRECATION")
+    @Test fun notificationsImmediates() {
+        val app = context.applicationContext as App
+        val config = Config(listOf(Account("x")), Settings(instant = true))
+        val manager = context.getSystemService(android.app.ActivityManager::class.java)
+        fun running() = manager.getRunningServices(50).any { it.service.className == Listen::class.java.name && it.foreground }
+        ui.setContent { PocketTheme("light") { Welcome(app.state) } }
+        ui.waitForIdle()
+        Listen.follow(context, config)
+        ui.waitUntil(15_000) { app.listening && running() }
+        Listen.follow(context, config.copy(settings = Settings()))
+        ui.waitUntil(15_000) { !app.listening && !running() }
+    }
 }

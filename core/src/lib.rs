@@ -12,6 +12,7 @@ pub mod config;
 pub mod crypto;
 pub mod error;
 pub mod imap;
+pub mod invite;
 pub mod keys;
 pub mod later;
 #[cfg(feature = "mcp")]

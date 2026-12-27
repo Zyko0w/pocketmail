@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MessageView, Row } from './api'
-import { moments, parsePeople, parseSearch, replyDraft, threads, validEmail } from './format'
+import { googleEvent, instant, inviteDates, moments, parsePeople, parseSearch, replyDraft, threads, signatureOf, validEmail } from './format'
 
 const row = (uid: number, messageId: string, references: string[] = []): Row => ({
   account: 'a', folder: 'INBOX', uid, messageId, references, from: { name: 'Zoé', email: 'zoe@x.fr' }, to: [], cc: [],
@@ -8,7 +8,7 @@ const row = (uid: number, messageId: string, references: string[] = []): Row => 
 })
 const view = (over: Partial<MessageView> = {}): MessageView => ({
   ...row(1, 'm1', ['m0']), to: [{ name: '', email: 'Moi@x.fr' }, { name: 'Léo', email: 'leo@x.fr' }], replyTo: [], html: null,
-  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, bcc: [], lookalike: null, security: null, ...over
+  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, bcc: [], lookalike: null, security: null, invite: null, ...over
 })
 
 describe('conversations', () => {
@@ -70,5 +70,31 @@ describe('réponses', () => {
   })
   it('joint les fichiers au transfert seulement', () => {
     expect([replyDraft(view(), 'forward', [], '').forwarded.length, replyDraft(view(), 'reply', [], '').forwarded.length]).toEqual([1, 0])
+  })
+})
+
+describe('invitations', () => {
+  const invite = { title: 'Point & suite', start: { local: '2026-12-28T10:00:00', zone: 'Europe/Paris' }, end: { local: '2026-12-28T11:30:00', zone: 'Europe/Paris' }, place: 'Salle 2', organizer: '', cancelled: false, repeats: false, part: 'p1' }
+  it('convertit les fuseaux, heure d’été comprise', () => {
+    expect(instant(invite.start).toISOString()).toBe('2026-12-28T09:00:00.000Z')
+    expect(instant({ local: '2026-07-01T10:00:00', zone: 'Europe/Paris' }).toISOString()).toBe('2026-07-01T08:00:00.000Z')
+    expect(instant({ local: '2026-07-01T10:00:00', zone: 'America/New_York' }).toISOString()).toBe('2026-07-01T14:00:00.000Z')
+    expect(instant({ local: '2026-03-29T03:30:00', zone: 'Europe/Paris' }).toISOString()).toBe('2026-03-29T01:30:00.000Z')
+    expect(+instant({ local: '2026-07-01T10:00:00', zone: 'Nulle/Part' })).toBe(+new Date('2026-07-01T10:00:00'))
+  })
+  it('prépare la page de Google Agenda', () => {
+    expect(googleEvent(invite)).toContain('text=Point+%26+suite&dates=20261228T090000Z%2F20261228T103000Z')
+    expect(googleEvent({ ...invite, start: { local: '2027-01-01', zone: null }, end: null })).toContain('dates=20270101%2F20270102')
+  })
+  it('écrit une journée entière sur plusieurs jours', () => {
+    expect(inviteDates({ ...invite, start: { local: '2027-01-01', zone: null }, end: { local: '2027-01-02', zone: null } })).toBe('vendredi 1 janvier 2027, toute la journée')
+    expect(inviteDates({ ...invite, start: { local: '2027-01-01', zone: null }, end: { local: '2027-01-04', zone: null } })).toBe('du vendredi 1 janvier 2027 au dimanche 3 janvier 2027')
+  })
+})
+
+describe('signatures', () => {
+  it('préfère la mise en forme et échappe le texte simple', () => {
+    expect(signatureOf({ signature: 'A <b>\nB', signatureHtml: '' })).toBe('<p>A &lt;b&gt;<br>B</p>')
+    expect(signatureOf({ signature: 'A', signatureHtml: '<b>A</b>' })).toBe('<b>A</b>')
   })
 })

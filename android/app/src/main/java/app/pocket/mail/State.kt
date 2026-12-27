@@ -23,7 +23,10 @@ sealed interface View {
 sealed interface Screen {
     data object List : Screen
     data class Read(val row: Row) : Screen
-    data class Write(val draft: Draft, val body: String = "", val quote: String = "", val files: kotlin.collections.List<Picked> = emptyList()) : Screen
+    /** `sign` : signature mise en forme, ajoutée après le texte saisi. */
+    data class Write(
+        val draft: Draft, val body: String = "", val quote: String = "", val files: kotlin.collections.List<Picked> = emptyList(), val sign: String = "",
+    ) : Screen { val html get() = paragraphs(body) + sign + quote }
     data class AddAccount(val existing: Account? = null) : Screen
     data object Settings : Screen
     data object Cleanup : Screen
@@ -387,19 +390,20 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
 
     fun write(to: kotlin.collections.List<Person> = emptyList(), subject: String = "") {
         val a = (view as? View.Path)?.let { account(it.account) } ?: config.accounts.firstOrNull() ?: return open(Screen.AddAccount())
-        open(Screen.Write(Draft(a.id, a.email, to, subject = subject), signature(a)))
+        open(Screen.Write(Draft(a.id, a.email, to, subject = subject), signature(a), sign = a.signatureHtml))
     }
 
     /** Dépose le message sur le serveur ; il partira à la date choisie. */
     fun schedule(w: Screen.Write, at: Long, onError: () -> Unit) = run(onError) {
-        api.raw("schedule") { arg("draft", w.draft.copy(html = paragraphs(w.body) + w.quote)); arg("files", w.files.map { it.id }); arg("at", at) }
+        api.raw("schedule") { arg("draft", w.draft.copy(html = w.html)); arg("files", w.files.map { it.id }); arg("at", at) }
         back()
         if (w.files.isNotEmpty()) api.raw("release_files") { arg("ids", w.files.map { it.id }) }
         config = config.copy(later = api.ask<Config>("bootstrap").later)
         say(Notice("Départ prévu ${soonDate(at)}", action = "Voir") { open(Screen.Later) }, 6000)
     }
 
-    fun signature(a: Account) = if (a.signature.isBlank()) "" else "\n\n${a.signature}"
+    /** Signature en texte simple, modifiable dans le message ; mise en forme, elle s'ajoute à la fin. */
+    fun signature(a: Account) = if (a.signature.isBlank() || a.signatureHtml.isNotEmpty()) "" else "\n\n${a.signature}"
 
     /** L'envoi attend quelques secondes ; quitter l'application le déclenche aussitôt. */
     fun send(w: Screen.Write) {
@@ -411,12 +415,12 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
             sending = currentCoroutineContext()[Job]
             notice = null
             try {
-                val warning: String? = api.ask<String?>("send") { arg("draft", w.draft.copy(html = paragraphs(w.body) + w.quote)); arg("files", w.files.map { it.id }) }
+                val warning: String? = api.ask<String?>("send") { arg("draft", w.draft.copy(html = w.html)); arg("files", w.files.map { it.id }) }
                 api.raw("release_files") { arg("ids", w.files.map { it.id }) }
                 say(Notice(warning ?: "Message envoyé", bad = warning != null))
             } catch (e: MailException) {
                 // Copie dans les brouillons : Android peut fermer l'application avant qu'on y revienne.
-                val kept = runCatching { api.ask<MsgRef>("save_draft") { arg("draft", w.draft.copy(html = paragraphs(w.body) + w.quote)); arg("files", w.files.map { it.id }) } }.getOrNull()
+                val kept = runCatching { api.ask<MsgRef>("save_draft") { arg("draft", w.draft.copy(html = w.html)); arg("files", w.files.map { it.id }) } }.getOrNull()
                 val again = if (kept == null) w else w.copy(draft = w.draft.copy(draft = kept))
                 say(Notice("Non envoyé. ${e.message}${if (kept == null) "" else " Une copie est dans vos brouillons."}", bad = true, action = "Rouvrir") { open(again) }, 60_000)
             }

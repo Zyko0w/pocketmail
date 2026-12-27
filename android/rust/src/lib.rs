@@ -198,7 +198,9 @@ impl Bridge {
             "order_accounts" => reply(s.order_accounts(&arg::<Vec<String>>(&v, "ids")?)?),
             "remove_account" => reply(s.remove_account(&arg::<String>(&v, "id")?)?),
             "set_settings" => reply(s.set_settings(arg(&v, "settings")?)?),
-            "set_google_secret" => reply(s.set_google_secret(&arg::<String>(&v, "secret")?)?),
+            "set_google_secret" => reply(
+                s.set_google_secret(&arg::<String>(&v, "client")?, &arg::<String>(&v, "secret")?)?,
+            ),
             "set_rules" => reply(s.set_rules(arg::<Vec<Rule>>(&v, "rules")?)?),
             "folders" => reply(
                 s.folders(&arg::<String>(&v, "account")?, arg(&v, "fresh")?)
