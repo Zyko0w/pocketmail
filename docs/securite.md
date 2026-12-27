@@ -45,3 +45,5 @@ WebView2 tourne en navigation privée. Windows peut toutefois écrire de la mém
 ## Limite
 
 Les mots de passe sont protégés par votre session Windows : un logiciel malveillant qui tourne dans cette session pourrait les lire.
+
+Dernier audit : [27 décembre 2026](audit-securite-2026-12-27.md).

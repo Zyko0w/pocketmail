@@ -76,10 +76,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); mailto(intent) }
 
     private fun mailto(i: Intent?) {
-        // Ligne de message glissée par nos propres notifications.
-        i?.getStringExtra(App.OPEN)?.let { text ->
-            i.removeExtra(App.OPEN)
-            val row = runCatching { json.decodeFromString<Row>(text) }.getOrNull() ?: return
+        i?.let { App.redeem(this, it) }?.let { row ->
             app.scope.launchWhenReady(app.state) { while (app.state.stack.size > 1) app.state.back(); app.state.open(Screen.Read(row)) }
             return
         }

@@ -11,7 +11,6 @@ import android.os.Build
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
 import kotlinx.coroutines.runBlocking
-import kotlinx.serialization.encodeToString
 
 private const val MAX = 25
 
@@ -74,7 +73,7 @@ class Rows(private val context: Context, private val api: Api) : RemoteViewsServ
             setTextViewText(R.id.subject, r.title)
             val color = runCatching { android.graphics.Color.parseColor(config.accounts.find { it.id == r.account }?.color) }.getOrDefault(context.getColor(R.color.brand))
             setInt(R.id.bar, "setColorFilter", color)
-            setOnClickFillInIntent(R.id.row, Intent().putExtra(App.OPEN, json.encodeToString(r)))
+            setOnClickFillInIntent(R.id.row, Intent().putExtras(App.ticket(context, r)))
         }
     }
 

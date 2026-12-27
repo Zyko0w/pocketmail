@@ -61,12 +61,14 @@
     return () => clearTimeout(timer)
   }
   /** Changer d'expéditeur change la signature, si elle n'a pas été retouchée. */
-  function resign (from: string, to: string): void {
+  async function resign (from: string, to: string): Promise<void> {
     const [a, b] = [store.account(from), store.account(to)]
     if (!editor || !a || !b || a === b) return
     const clean = (html: string): string => { const t = document.createElement('template'); t.innerHTML = html; return t.innerHTML }
     const old = clean(signatureOf(a))
-    if (old && editor.innerHTML.includes(old)) editor.innerHTML = editor.innerHTML.replace(old, () => clean(signatureOf(b)))
+    // Toujours par le nettoyage de Rust : cette page n'affiche aucun HTML brut.
+    const next = await api.cleanHtml(signatureOf(b))
+    if (old && editor?.innerHTML.includes(old)) editor.innerHTML = editor.innerHTML.replace(old, () => next)
   }
   function touch (): void {
     dirty = true
@@ -247,7 +249,7 @@
     {#if senders.length > 1}
       <div class="line"><label for="from">De</label>
         <select id="from" value={`${draft.account}\n${draft.from}`} disabled={!!draft.draft} title={draft.draft ? 'Le brouillon est déjà enregistré sur ce compte' : undefined}
-          onchange={(e) => { const before = draft.account; [draft.account = '', draft.from = ''] = e.currentTarget.value.split('\n'); resign(before, draft.account) }}>
+          onchange={(e) => { const before = draft.account; [draft.account = '', draft.from = ''] = e.currentTarget.value.split('\n'); void resign(before, draft.account) }}>
           {#each senders as { a, e } (a.id + e)}<option value={`${a.id}\n${e}`}>{full_address({ name: a.name, email: e })}</option>{/each}
         </select>
       </div>

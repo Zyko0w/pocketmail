@@ -54,6 +54,25 @@ fn base<'a>() -> Builder<'a> {
     b
 }
 
+/// L'analyseur HTML met un temps quadratique sur les longues suites de `&` : quelques Mo figeraient
+/// l'application pendant des minutes. Aucun vrai mail n'approche cette limite ; l'excédent part.
+const MAX_ENTITIES: usize = 100_000;
+
+fn tame(html: &str) -> Cow<'_, str> {
+    if html.bytes().filter(|b| *b == b'&').count() <= MAX_ENTITIES {
+        return html.into();
+    }
+    let mut left = MAX_ENTITIES;
+    let keep = |c: &char| {
+        *c != '&' || {
+            let ok = left > 0;
+            left = left.saturating_sub(1);
+            ok
+        }
+    };
+    Cow::Owned(html.chars().filter(keep).collect())
+}
+
 /// Pour la lecture, dans l'iframe isolée.
 pub fn for_reading(html: &str, cids: HashMap<String, String>, allow_remote: bool) -> Clean {
     let blocked = Arc::new(AtomicUsize::new(0));
@@ -89,7 +108,7 @@ pub fn for_reading(html: &str, cids: HashMap<String, String>, allow_remote: bool
             (_, "href") if value.trim_start().to_ascii_lowercase().starts_with("data:") => None,
             _ => Some(value.into()),
         });
-    let html = b.clean(html).to_string();
+    let html = b.clean(&tame(html)).to_string();
     let mut blocked = blocked.load(Ordering::Relaxed);
     if !allow_remote {
         // Images de fond CSS : bloquées par la CSP, comptées ici pour prévenir l'utilisateur.
@@ -134,7 +153,7 @@ pub fn for_compose(html: &str) -> String {
         (_, "href") if value.trim_start().to_ascii_lowercase().starts_with("data:") => None,
         _ => Some(value.into()),
     });
-    b.clean(html).to_string()
+    b.clean(&tame(html)).to_string()
 }
 
 /// Version texte approximative d'un HTML, pour les mails sans partie texte et pour l'IA.

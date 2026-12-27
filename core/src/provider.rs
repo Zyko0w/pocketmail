@@ -180,6 +180,28 @@ fn server((host, port, security): (&str, u16, Security)) -> Server {
     }
 }
 
+/// Un jeton Google ou Microsoft ouvre toute la boîte : il ne part que vers leurs serveurs, même si
+/// quelqu'un fait saisir une autre adresse à l'utilisateur.
+pub fn trusted(kind: AuthKind, host: &str) -> bool {
+    let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
+    let under = |d: &str| host == d || host.strip_suffix(d).is_some_and(|h| h.ends_with('.'));
+    match kind {
+        Password => true,
+        Google => ["gmail.com", "googlemail.com", "google.com"]
+            .iter()
+            .any(|d| under(d)),
+        Microsoft => [
+            "office365.com",
+            "outlook.com",
+            "office.com",
+            "partner.outlook.cn",
+            "office365.us",
+        ]
+        .iter()
+        .any(|d| under(d)),
+    }
+}
+
 pub fn domain_of(email: &str) -> Result<String> {
     let bad = || Error::invalid("Adresse e-mail invalide.");
     let (local, domain) = email.trim().rsplit_once('@').ok_or_else(bad)?;
@@ -217,8 +239,8 @@ pub async fn discover(http: &reqwest::Client, email: &str) -> Result<Provider> {
     let url = format!("https://autoconfig.thunderbird.net/v1.1/{domain}");
     if let Ok(resp) = http.get(url).send().await
         && resp.status().is_success()
-        && let Ok(xml) = resp.text().await
-        && let Some(p) = parse_ispdb(&xml, email)
+        && let Some(xml) = crate::service::body(resp, 256 << 10).await
+        && let Some(p) = parse_ispdb(&String::from_utf8_lossy(&xml), email)
     {
         return Ok(p);
     }
@@ -321,7 +343,7 @@ fn parse_ispdb(xml: &str, email: &str) -> Option<Provider> {
     // Domaine professionnel hébergé chez Google ou Microsoft : proposer la bonne connexion.
     let auth = match imap.host.as_str() {
         "imap.gmail.com" => vec![Password, Google],
-        h if h.ends_with("office365.com") || h.ends_with("outlook.com") => vec![Microsoft],
+        h if trusted(Microsoft, h) => vec![Microsoft],
         _ => vec![Password],
     };
     Some(Provider {
@@ -389,5 +411,25 @@ mod tests {
         ] {
             assert!(domain_of(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn tokens_only_go_to_their_owner() {
+        assert!(trusted(Google, "imap.gmail.com") && trusted(Google, "SMTP.GMAIL.COM."));
+        assert!(
+            trusted(Microsoft, "outlook.office365.com")
+                && trusted(Microsoft, "smtp-mail.outlook.com")
+        );
+        for h in [
+            "evil-gmail.com",
+            "imap.gmail.com.evil.fr",
+            "gmail.co",
+            "",
+            "evil.fr/gmail.com",
+        ] {
+            assert!(!trusted(Google, h), "{h}");
+        }
+        assert!(!trusted(Microsoft, "notoutlook.com") && !trusted(Microsoft, "imap.gmail.com"));
+        assert!(trusted(Password, "imap.x.fr"));
     }
 }

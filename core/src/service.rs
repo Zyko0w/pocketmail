@@ -127,6 +127,28 @@ struct Part {
     floor: u32,
 }
 
+fn trusted(account: &Account) -> Result<()> {
+    let ok = |s: &Server| provider::trusted(account.auth, &s.host);
+    if ok(&account.imap) && ok(&account.smtp) {
+        return Ok(());
+    }
+    Err(Error::Denied(
+        "la connexion Google ou Microsoft ne marche qu'avec leurs serveurs".into(),
+    ))
+}
+
+/// Corps d'une réponse HTTP, dans la limite indiquée : un serveur ne doit pas remplir la mémoire.
+pub(crate) async fn body(mut r: reqwest::Response, max: usize) -> Option<Vec<u8>> {
+    let mut out = vec![];
+    while let Some(chunk) = r.chunk().await.ok()? {
+        out.extend_from_slice(&chunk);
+        if out.len() > max {
+            return None;
+        }
+    }
+    Some(out)
+}
+
 impl MailService {
     pub fn open(config: impl Into<PathBuf>, secrets: Arc<dyn SecretStore>) -> Result<Self> {
         tls::init();
@@ -416,6 +438,7 @@ impl MailService {
         account: Account,
         open: impl FnOnce(&str) -> Result<()>,
     ) -> Result<Account> {
+        trusted(&account)?;
         let client = self.oauth_client(account.auth, &account.client_id)?;
         let t = oauth::authorize(&self.http, &client, &account.email, open).await?;
         let refresh = t.refresh_token.ok_or_else(|| {
@@ -630,6 +653,7 @@ impl MailService {
                 .map(Credential::Password)
                 .ok_or(Error::NeedsReauth);
         }
+        trusted(account)?;
         let live = self.live(&account.id);
         let mut token = live.token.lock().await;
         if let Some((t, until)) = token.as_ref()

@@ -2,6 +2,11 @@
 
 La section de la version courante est affichée dans l'application au moment de la mise à jour.
 
+## 0.3.1
+
+- Audit de sécurité : sept défauts corrigés. Un mail piégé pouvait figer ou fermer l'application.
+- Mises à jour mieux protégées.
+
 ## 0.3.0
 
 - Téléphone : notifications immédiates, application fermée (option dans les réglages).

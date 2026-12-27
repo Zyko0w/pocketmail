@@ -26,12 +26,8 @@ Les comptes Google et Microsoft connectés par le navigateur demandent une nouve
 
 ## Mettre à jour
 
-L'application propose les nouvelles versions à l'ouverture. À la main : installez la nouvelle version par-dessus l'ancienne. Android l'accepte seulement si les deux sont signées avec **la même clé**. Pour que GitHub signe avec la vôtre, ajoutez deux secrets au dépôt (Settings → Secrets and variables → Actions) :
+L'application propose les nouvelles versions à l'ouverture. À la main : installez la nouvelle version par-dessus l'ancienne. Android l'accepte seulement si les deux sont signées avec **la même clé** : prenez l'APK dans les [versions publiées](https://github.com/Zyko0w/pocketmail/releases). Celui d'une construction de la page *Actions* porte une clé jetable et ne remplace pas une version publiée.
 
-- `POCKETMAIL_KEYSTORE_BASE64` : le contenu de `pocketmail.jks` en base64
-  (PowerShell : `[Convert]::ToBase64String([IO.File]::ReadAllBytes("pocketmail.jks")) | Set-Clipboard`) ;
-- `POCKETMAIL_KEYSTORE_PASSWORD` : son mot de passe.
-
-Sans ces secrets, l'APK de GitHub porte une clé jetable : il faut désinstaller l'ancienne version avant d'installer la nouvelle. Ne mettez jamais la clé dans le dépôt.
+Pour publier vos propres versions, voir [le guide](publier.md).
 
 Un téléphone très ancien (32 bits) demande un APK à part : `./gradlew -Pabis=armeabi-v7a :app:assembleRelease`.

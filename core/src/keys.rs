@@ -21,6 +21,9 @@ use crate::{
 const PGP: &str = "pgp:";
 const SMIME: &str = "smime:";
 const MAX_KEYS: usize = 5_000;
+/// Clés retenues sans rien demander : des mails en masse ne doivent pas gonfler la configuration.
+const MAX_LEARNED: usize = 1_000;
+const MAX_KEY_SIZE: usize = 128 << 10;
 
 pub(crate) fn is_own_key(name: &str) -> bool {
     name.starts_with(PGP) || name.starts_with(SMIME)
@@ -245,13 +248,13 @@ impl MailService {
     pub async fn accept_key(&self, m: &MsgRef) -> Result<()> {
         let raw = self.raw(m).await?;
         let none = || Error::NotFound("aucune clé dans ce message".into());
+        let from = self.row(m).await?.from.email.to_lowercase();
         let ring = self.keyring()?;
         let found = match crypto::open(&raw, &ring, &[], &[]) {
             Some(o) => o.found,
             None => crypto::offered(&raw),
         };
         let (info, data) = found.ok_or_else(none)?;
-        let from = self.row(m).await?.from.email.to_lowercase();
         self.save_contact(crypto::contact(&info, &from, data))
     }
 
@@ -338,13 +341,14 @@ impl MailService {
         let from = l.row.from.email.to_lowercase();
         let ours = self.own_addresses().contains(&from);
         // Expéditeur usurpé : la clé serait celle de l'imposteur.
-        if ours || l.forged() || !info.can_encrypt || info.revoked {
+        if ours || l.forged() || !info.can_encrypt || info.revoked || data.len() > MAX_KEY_SIZE {
             return;
         }
         let known = self.config.get().keys;
-        if known
-            .iter()
-            .any(|k| k.email == from && k.scheme == info.scheme)
+        if known.len() >= MAX_LEARNED
+            || known
+                .iter()
+                .any(|k| k.email == from && k.scheme == info.scheme)
         {
             return;
         }

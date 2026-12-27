@@ -33,8 +33,10 @@ Puis dans le dépôt GitHub, *Settings → Secrets and variables → Actions* :
 | Secrets | `TAURI_SIGNING_PRIVATE_KEY` | contenu de `pocketmail.key` |
 | Secrets | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | son mot de passe |
 | Variables | `POCKETMAIL_UPDATE_PUBKEY` | contenu de `pocketmail.key.pub` |
-| Secrets | `POCKETMAIL_KEYSTORE_BASE64` | `pocketmail.jks` en base64 (voir [Android](android.md)) |
+| Secrets | `POCKETMAIL_KEYSTORE_BASE64` | `pocketmail.jks` en base64 (PowerShell : `[Convert]::ToBase64String([IO.File]::ReadAllBytes("pocketmail.jks")) \| Set-Clipboard`) |
 | Secrets | `POCKETMAIL_KEYSTORE_PASSWORD` | son mot de passe |
+
+Seule l'étape de signature voit ces clés. L'empreinte de la clé Android est fixée dans `.github/publier.sh` : une autre clé y bloque la publication.
 
 Enfin, *Actions → Build → Run workflow* sur `main` publie la version en attente.
 

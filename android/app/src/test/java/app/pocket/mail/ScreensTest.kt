@@ -351,6 +351,18 @@ class ScreensTest {
         assertNull(rows.getViewAt(99))
     }
 
+    /** Une autre application ne peut pas faire afficher un faux message. */
+    @Test fun messageForge() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val row = Fake.rows[0]
+        val ours = android.content.Intent().putExtras(App.ticket(context, row))
+        val forged = android.content.Intent().putExtra("message", ours.getStringExtra("message"))
+        assertNull(App.redeem(context, forged))
+        assertNull(App.redeem(context, forged.putExtra("message", ours.getStringExtra("message")).putExtra("seal", "deviné")))
+        assertEquals(row, App.redeem(context, ours))
+        assertNull(App.redeem(context, ours))
+    }
+
     @Test fun surveillanceSelonLesReglages() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val shadow = org.robolectric.Shadows.shadowOf(context)

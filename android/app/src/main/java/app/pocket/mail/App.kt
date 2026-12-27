@@ -13,6 +13,7 @@ import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.os.IBinder
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,7 +124,7 @@ class App : Application() {
     /** Toucher la notification ouvre ce message, sinon la liste. */
     private fun opening(id: Int, row: Row?): PendingIntent {
         val i = Intent(this, MainActivity::class.java)
-        if (row != null) i.putExtra(OPEN, json.encodeToString(row))
+        if (row != null) i.putExtras(ticket(this, row))
         return PendingIntent.getActivity(this, id, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
@@ -135,7 +136,29 @@ class App : Application() {
     }
 
     companion object {
-        const val OPEN = "message"
+        private const val OPEN = "message"
+        private const val SEAL = "seal"
+
+        /** Secret propre à cette installation. */
+        @Synchronized
+        private fun seal(context: Context): String {
+            val prefs = context.getSharedPreferences("seal", Context.MODE_PRIVATE)
+            return prefs.getString(SEAL, null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString(SEAL, it).commit() }
+        }
+
+        /** Message à ouvrir, glissé dans nos notifications et notre widget. */
+        fun ticket(context: Context, row: Row) = Bundle().apply { putString(OPEN, json.encodeToString(row)); putString(SEAL, seal(context)) }
+
+        /**
+         * L'activité est ouverte à toutes les applications (liens « mailto: ») : sans le secret, l'une d'elles
+         * pourrait faire afficher un expéditeur et un objet de son invention.
+         */
+        fun redeem(context: Context, i: Intent): Row? {
+            val text = i.getStringExtra(OPEN) ?: return null
+            val ok = i.getStringExtra(SEAL) == seal(context)
+            i.removeExtra(OPEN); i.removeExtra(SEAL)
+            return if (ok) runCatching { json.decodeFromString<Row>(text) }.getOrNull() else null
+        }
         private const val CHANNEL = "mails"
         const val QUIET = "work"
         const val WATCH = "watch"

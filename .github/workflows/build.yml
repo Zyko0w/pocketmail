@@ -39,6 +39,15 @@ jobs:
         working-directory: windows
       - run: cargo fmt --all --check
       - run: cargo clippy -p pocketmail-core --all-targets --locked -- -D warnings
+      # Failles connues (RustSec). Version et empreinte figées ; les mettre à jour ensemble.
+      - name: Failles connues des dépendances Rust
+        run: |
+          name=cargo-audit-x86_64-unknown-linux-musl-v0.22.2
+          curl -sSfLo audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/$name.tgz"
+          echo "7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428  audit.tgz" | sha256sum --check
+          tar xzf audit.tgz -C "$RUNNER_TEMP"
+          # RUSTSEC-2026-0724 : zbus ne sert que sous Linux, absent des applications publiées.
+          "$RUNNER_TEMP/$name/cargo-audit" audit --ignore RUSTSEC-2026-0724
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dovecot-imapd
       # Contre un vrai serveur IMAP : l'installation du paquet lance un service, à arrêter avant.
       - name: Tests du cœur
@@ -69,34 +78,24 @@ jobs:
         working-directory: windows
       - run: cargo clippy -p pocketmail --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      # Avec la clé de signature, Tauri produit aussi le fichier `.sig` des mises à jour.
+      # Sans clé de signature : seule la publication y a accès, et elle ne compile rien.
       - name: Installateur
-        shell: bash
         working-directory: windows
-        run: |
-          extra=()
-          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then extra=(--config "{\"bundle\":{\"createUpdaterArtifacts\":true},\"plugins\":{\"updater\":{\"pubkey\":\"$POCKETMAIL_UPDATE_PUBKEY\"}}}"); else unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; fi
-          npx tauri build "${extra[@]}" -- --locked
+        run: npx tauri build -- --locked
         # Inscription chez Google et Microsoft (voir docs/connexion-google.md).
         env:
           POCKETMAIL_GOOGLE_ID: ${{ secrets.POCKETMAIL_GOOGLE_ID }}
           POCKETMAIL_GOOGLE_SECRET: ${{ secrets.POCKETMAIL_GOOGLE_SECRET }}
           POCKETMAIL_MICROSOFT_ID: ${{ secrets.POCKETMAIL_MICROSOFT_ID }}
           POCKETMAIL_UPDATE_PUBKEY: ${{ vars.POCKETMAIL_UPDATE_PUBKEY }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketMail-Windows
-          path: |
-            target/release/bundle/nsis/*.exe
-            target/release/bundle/nsis/*.sig
+          path: target/release/bundle/nsis/*.exe
           if-no-files-found: error
 
   android:
     runs-on: ubuntu-24.04
-    outputs:
-      signed: ${{ steps.apk.outputs.signed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -121,39 +120,30 @@ jobs:
           sudo systemctl stop dovecot || true
           sudo ../core/tests/dovecot.sh start /var/tmp/dovecot
           POCKETMAIL_LIVE=1 ./gradlew :app:testDebugUnitTest :app:lintDebug
-      # Clé de signature : secrets POCKETMAIL_KEYSTORE_BASE64 et POCKETMAIL_KEYSTORE_PASSWORD (voir docs/android.md).
+      # Signé d'une clé jetable ; la publication le signe avec la vraie (voir docs/publier.md).
       - name: APK
-        id: apk
         working-directory: android
         env:
-          KEYSTORE: ${{ secrets.POCKETMAIL_KEYSTORE_BASE64 }}
           POCKETMAIL_GOOGLE_ID: ${{ secrets.POCKETMAIL_GOOGLE_ID }}
           POCKETMAIL_GOOGLE_SECRET: ${{ secrets.POCKETMAIL_GOOGLE_SECRET }}
           POCKETMAIL_MICROSOFT_ID: ${{ secrets.POCKETMAIL_MICROSOFT_ID }}
-          POCKETMAIL_KEYSTORE_PASSWORD: ${{ secrets.POCKETMAIL_KEYSTORE_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE" ]; then
-            base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/release.jks"
-            export POCKETMAIL_KEYSTORE="$RUNNER_TEMP/release.jks"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-          fi
           ./gradlew :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/PocketMail.apk"
-          rm -f "$RUNNER_TEMP/release.jks"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketMail-Android
           path: ${{ runner.temp }}/PocketMail.apk
           if-no-files-found: error
       - name: Accès à la virtualisation
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-      # Seulement au lancement manuel (Actions → Build → Run workflow).
+      # Sur `main` et au lancement manuel (Actions → Build → Run workflow).
       # L'APK de production réel, sur un vrai Android : coffre, réseau, WebView, démarrage.
       - uses: reactivecircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         with:
           api-level: 35
           target: google_apis
@@ -162,7 +152,7 @@ jobs:
           disable-animations: true
           working-directory: android
           script: ./emulator.sh
-      - if: always() && github.event_name == 'workflow_dispatch'
+      - if: always() && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: captures-android
@@ -184,7 +174,30 @@ jobs:
         with:
           pattern: PocketMail-*
           path: recu
-      - run: .github/publier.sh recu
+      - name: Faut-il publier ?
+        id: version
+        run: .github/publier.sh verifier
         env:
           GH_TOKEN: ${{ github.token }}
-          SIGNED_APK: ${{ needs.android.outputs.signed }}
+          KEYS: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && secrets.POCKETMAIL_KEYSTORE_BASE64 != '' }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.version.outputs.publier
+        with:
+          node-version: 22
+      # Les clés n'existent que dans cette étape. Aucun script de dépendance n'est exécuté.
+      - name: Signer
+        if: steps.version.outputs.publier
+        run: |
+          (cd windows && npm ci --ignore-scripts)
+          .github/publier.sh signer recu
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          UPDATE_PUBKEY: ${{ vars.POCKETMAIL_UPDATE_PUBKEY }}
+          KEYSTORE: ${{ secrets.POCKETMAIL_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.POCKETMAIL_KEYSTORE_PASSWORD }}
+      - name: Publier
+        if: steps.version.outputs.publier
+        run: .github/publier.sh publier recu
+        env:
+          GH_TOKEN: ${{ github.token }}

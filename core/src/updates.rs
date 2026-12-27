@@ -71,7 +71,8 @@ impl MailService {
         if !r.status().is_success() {
             return Ok(None);
         }
-        Ok(read(&r.text().await.map_err(failed)?, current))
+        let raw = crate::service::body(r, 1 << 20).await.unwrap_or_default();
+        Ok(read(&String::from_utf8_lossy(&raw), current))
     }
 
     pub async fn download_update(&self, p: &Package) -> Result<Vec<u8>> {

@@ -16,7 +16,9 @@ use tokio::{
 };
 
 use crate::{
-    Error, Result, mime,
+    Error, Result,
+    guard::Guard,
+    mime,
     model::{Account, Folder, Query, Role, Row, Source},
     tls,
     tls::BoxStream,
@@ -65,7 +67,7 @@ impl async_imap::Authenticator for XOAuth2 {
 impl Conn {
     pub async fn open(account: &Account, cred: &Credential) -> Result<Self> {
         let stream = tls::connect_imap(&account.imap).await?;
-        let client = async_imap::Client::new(stream);
+        let client = async_imap::Client::new(Box::new(Guard::new(stream)) as BoxStream);
         let host = account.imap.host.clone();
         let refused = |e: async_imap::error::Error| {
             match e {

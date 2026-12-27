@@ -4152,7 +4152,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "notify-rust",
  "pocketmail-core",
@@ -4171,7 +4171,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail-android"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "jni 0.22.5",
  "pocketmail-core",
@@ -4183,7 +4183,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "aes",
  "ammonia",
@@ -4205,7 +4205,7 @@ dependencies = [
  "p256",
  "p384",
  "pgp",
- "quick-xml 0.38.4",
+ "quick-xml 0.41.0",
  "rand",
  "regex",
  "reqwest 0.12.28",
@@ -4347,9 +4347,9 @@ dependencies = [
 
 [[package]]
 name = "quick-xml"
-version = "0.38.4"
+version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b66c2058c55a409d601666cffe35f04333cf1013010882cec174a7467cd4e21c"
+checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
  "memchr",
 ]
