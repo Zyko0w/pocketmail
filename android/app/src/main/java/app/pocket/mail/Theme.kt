@@ -3,6 +3,7 @@ package app.pocket.mail
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -11,9 +12,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
@@ -48,6 +53,10 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -115,7 +124,27 @@ fun Ic(path: String, label: String? = null, modifier: Modifier = Modifier, size:
 
 @Composable
 fun Tap(path: String, label: String, enabled: Boolean = true, tint: Color = c.muted, onClick: () -> Unit) =
-    IconButton(onClick, enabled = enabled) { Ic(path, label, tint = if (enabled) tint else c.dim.copy(alpha = .4f)) }
+    IconButton(onClick, enabled = enabled) { Ic(path, label, size = 24.dp, tint = if (enabled) tint else c.dim.copy(alpha = .4f)) }
+
+/** Barre d'actions en bas de l'écran, à portée du pouce. Les boutons se partagent toute la largeur. */
+@Composable
+fun Dock(content: @Composable RowScope.() -> Unit) = Column(Modifier.fillMaxWidth().background(c.surface).navigationBarsPadding()) {
+    HorizontalDivider(color = c.border)
+    Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+@Composable
+fun RowScope.DockItem(icon: String, label: String, on: Boolean = false, main: Boolean = false, enabled: Boolean = true, tint: Color = Color.Unspecified, short: String = label, onClick: () -> Unit) {
+    val color = when { !enabled -> c.dim.copy(alpha = .5f); main -> Color.White; tint != Color.Unspecified -> tint; on -> c.accentText; else -> c.text }
+    Column(
+        Modifier.weight(1f).padding(3.dp, 5.dp).fillMaxHeight().clip(radiusLarge).background(if (main && enabled) c.accent else if (on) c.soft else Color.Transparent)
+            .clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label; selected = on },
+        Arrangement.spacedBy(2.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
+        Ic(icon, size = 24.dp, tint = color)
+        Text(short, Modifier.clearAndSetSemantics {}, color = color, fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
 
 @Composable
 fun Title(text: String, modifier: Modifier = Modifier, size: Int = 19) =
@@ -144,9 +173,9 @@ fun Btn(text: String, modifier: Modifier = Modifier, kind: Kind = Kind.Primary, 
         disabledContainerColor = if (kind == Kind.Primary) c.accent.copy(alpha = .4f) else Color.Transparent,
         disabledContentColor = if (kind == Kind.Primary) Color.White.copy(alpha = .6f) else c.dim,
     )
-    Button(onClick, modifier.heightIn(min = 44.dp), enabled, radius, colors, border = if (kind == Kind.Primary) null else BorderStroke(1.dp, c.strong), contentPadding = PaddingValues(horizontal = 16.dp)) {
+    Button(onClick, modifier.heightIn(min = 48.dp), enabled, radius, colors, border = if (kind == Kind.Primary) null else BorderStroke(1.dp, c.strong), contentPadding = PaddingValues(horizontal = 16.dp)) {
         if (icon != null) Ic(icon, size = 17.dp, modifier = Modifier.padding(end = 0.dp))
-        Text(text, Modifier.padding(start = if (icon != null) 8.dp else 0.dp), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1)
+        Text(text, Modifier.padding(start = if (icon != null) 8.dp else 0.dp), fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1)
     }
 }
 
@@ -187,8 +216,8 @@ fun Segments(options: List<Pair<String, String>>, value: String, modifier: Modif
     Row(modifier.clip(radius).background(c.high).padding(3.dp)) {
         for ((id, name) in options) {
             val on = id == value
-            Box(Modifier.clip(RoundedCornerShape(6.dp)).background(if (on) c.accent else Color.Transparent).selectable(on, role = Role.RadioButton) { onPick(id) }.padding(12.dp, 7.dp)) {
-                Text(name, color = if (on) Color.White else c.muted, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            Box(Modifier.clip(RoundedCornerShape(6.dp)).background(if (on) c.accent else Color.Transparent).selectable(on, role = Role.RadioButton) { onPick(id) }.padding(14.dp, 10.dp)) {
+                Text(name, color = if (on) Color.White else c.muted, fontSize = 14.sp, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -206,10 +235,10 @@ fun Note(icon: String, text: String, bad: Boolean = false, actions: @Composable 
 
 @Composable
 fun Line(icon: String, text: String, active: Boolean = false, tint: Color = Color.Unspecified, onClick: () -> Unit, onLong: (() -> Unit)? = null, trailing: @Composable () -> Unit = {}) = Row(
-    Modifier.fillMaxWidth().clip(radius).background(if (active) c.soft else Color.Transparent).combinedClickable(onLongClickLabel = if (onLong != null) "Options du dossier" else null, onLongClick = onLong, onClick = onClick).heightIn(min = 46.dp).padding(horizontal = 12.dp),
+    Modifier.fillMaxWidth().clip(radius).background(if (active) c.soft else Color.Transparent).combinedClickable(onLongClickLabel = if (onLong != null) "Options du dossier" else null, onLongClick = onLong, onClick = onClick).heightIn(min = 50.dp).padding(horizontal = 12.dp),
     Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
-    Ic(icon, tint = if (tint != Color.Unspecified) tint else if (active) c.accentText else c.muted, size = 19.dp)
-    Text(text, Modifier.weight(1f), color = if (tint != Color.Unspecified) tint else if (active) c.text else c.muted, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Ic(icon, tint = if (tint != Color.Unspecified) tint else if (active) c.accentText else c.muted, size = 23.dp)
+    Text(text, Modifier.weight(1f), fontSize = 16.sp, color = if (tint != Color.Unspecified) tint else if (active) c.text else c.muted, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     trailing()
 }

@@ -121,7 +121,7 @@ fun Root(s: State) = Box(Modifier.fillMaxSize().background(c.bg)) {
         is Screen.AddAccount -> AccountScreen(s, top.existing)
         Screen.Settings -> SettingsScreen(s)
     }
-    AnimatedVisibility(s.notice != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(16.dp)) {
+    AnimatedVisibility(s.notice != null, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding().padding(12.dp, 12.dp, 12.dp, if (s.stack.last() is Screen.Settings || s.stack.last() is Screen.AddAccount) 12.dp else 76.dp)) {
         val n = s.notice ?: return@AnimatedVisibility
         Row(
             Modifier.fillMaxWidth().clip(radius).background(c.high).border(1.dp, if (n.bad) c.bad else c.strong, radius).padding(start = 14.dp, end = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },

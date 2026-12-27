@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -106,26 +105,10 @@ fun ReadScreen(s: State, row: Row) {
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Tap(Icons.back, "Retour", tint = c.text) { s.back() }
             Spacer(Modifier.weight(1f))
-            val role = s.folders[row.account]?.find { it.path == row.folder }?.role
-            if (role in setOf("archive", "junk", "trash")) Tap(Icons.tray, "Remettre en réception", tint = c.text) { s.toRole(listOf(row), "inbox") }
-            else Tap(Icons.archive, "Archiver", tint = c.text) { s.toRole(listOf(row), "archive") }
-            Tap(Icons.trash, "Supprimer", tint = c.text) { s.trash(listOf(row)) }
             Tap(if (row.flagged) Icons.starFill else Icons.star, if (row.flagged) "Ne plus suivre" else "Suivre", tint = if (row.flagged) c.warn else c.text) { s.mark(listOf(row), "flagged", !row.flagged) }
-            Box {
-                Tap(Icons.dots, "Plus d’actions", tint = c.text) { menu = true }
-                LaterMenu(later, { later = false }) { s.snooze(listOf(row), it) }
-                DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
-                    DropdownMenuItem({ Text("Me le rappeler plus tard…") }, { menu = false; later = true }, leadingIcon = { Ic(Icons.clock) })
-                    DropdownMenuItem({ Text("Déplacer…") }, { menu = false; moving = true }, leadingIcon = { Ic(Icons.folderMove) })
-                    DropdownMenuItem({ Text("Marquer non lu") }, { menu = false; s.back(); s.mark(listOf(row), "seen", false) }, leadingIcon = { Ic(Icons.envelope) })
-                    DropdownMenuItem({ Text("Indésirable") }, { menu = false; s.toRole(listOf(row), "junk") }, leadingIcon = { Ic(Icons.spam) })
-                    HorizontalDivider(color = c.border)
-                    for (t in s.config.settings.tags) DropdownMenuItem({ Text(t.name) }, { menu = false; s.mark(listOf(row), t.id, t.id !in row.tags) }, leadingIcon = { Ic(Icons.tag, tint = tint(t.color)) }, trailingIcon = if (t.id in row.tags) ({ Ic(Icons.check) }) else null)
-                }
-            }
         }
         HorizontalDivider(color = c.border)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
@@ -163,15 +146,31 @@ fun ReadScreen(s: State, row: Row) {
                     Ic(Icons.download, "Enregistrer", size = 17.dp, tint = c.accentText)
                 }
                 val html = msg.html
-                if (html == null) SelectionContainer { Text(msg.text, lineHeight = 23.sp) }
+                if (html == null) SelectionContainer { Text(msg.text, fontSize = 16.sp, lineHeight = 24.sp) }
                 else Body(html, allowed, c.dark, ::link)
             }
         }
-        HorizontalDivider(color = c.border)
-        Row(Modifier.navigationBarsPadding().padding(12.dp, 10.dp), Arrangement.spacedBy(8.dp)) {
-            Btn("Répondre", Modifier.weight(1f), icon = Icons.reply, enabled = m != null) { answer("reply") }
-            if (row.to.size + row.cc.size > 1) Btn("À tous", kind = Kind.Ghost, enabled = m != null) { answer("all") }
-            Btn("Transférer", kind = Kind.Ghost, enabled = m != null) { answer("forward") }
+        val role = s.folders[row.account]?.find { it.path == row.folder }?.role
+        val several = row.to.size + row.cc.size > 1
+        Dock {
+            DockItem(Icons.reply, "Répondre", main = true, enabled = m != null) { answer("reply") }
+            if (several) DockItem(Icons.replyAll, "À tous", enabled = m != null) { answer("all") }
+            if (role in setOf("archive", "junk", "trash")) DockItem(Icons.tray, "Remettre en réception", short = "Réception") { s.toRole(listOf(row), "inbox") }
+            else DockItem(Icons.archive, "Archiver") { s.toRole(listOf(row), "archive") }
+            DockItem(Icons.trash, "Supprimer", tint = c.bad) { s.trash(listOf(row)) }
+            DockItem(Icons.dots, "Plus d’actions", short = "Plus") { menu = true }
+            Box {
+                LaterMenu(later, { later = false }) { s.snooze(listOf(row), it) }
+                DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
+                    DropdownMenuItem({ Text("Transférer") }, { menu = false; answer("forward") }, enabled = m != null, leadingIcon = { Ic(Icons.forward) })
+                    DropdownMenuItem({ Text("Me le rappeler plus tard…") }, { menu = false; later = true }, leadingIcon = { Ic(Icons.clock) })
+                    DropdownMenuItem({ Text("Déplacer…") }, { menu = false; moving = true }, leadingIcon = { Ic(Icons.folderMove) })
+                    DropdownMenuItem({ Text("Marquer non lu") }, { menu = false; s.back(); s.mark(listOf(row), "seen", false) }, leadingIcon = { Ic(Icons.envelope) })
+                    DropdownMenuItem({ Text("Indésirable") }, { menu = false; s.toRole(listOf(row), "junk") }, leadingIcon = { Ic(Icons.spam) })
+                    HorizontalDivider(color = c.border)
+                    for (t in s.config.settings.tags) DropdownMenuItem({ Text(t.name) }, { menu = false; s.mark(listOf(row), t.id, t.id !in row.tags) }, leadingIcon = { Ic(Icons.tag, tint = tint(t.color)) }, trailingIcon = if (t.id in row.tags) ({ Ic(Icons.check) }) else null)
+                }
+            }
         }
     }
     if (moving) MoveSheet(s, listOf(row)) { moving = false }

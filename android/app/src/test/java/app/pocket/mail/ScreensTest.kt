@@ -77,15 +77,40 @@ class ScreensTest {
         shot("dossiers")
     }
 
+    /** Les actions courantes restent dans le tiers bas de l'écran, avec des cibles d'au moins 48 dp. */
+    @Test fun actionsSousLePouce() {
+        start()
+        fun check(vararg names: String) = with(ui.density) {
+            val height = ui.onRoot().fetchSemanticsNode().size.height
+            for (n in names) {
+                val b = icon(n).fetchSemanticsNode().boundsInRoot
+                assertTrue("$n trop haut", b.top > height * .66f)
+                assertTrue("$n trop petit", b.height.toDp().value >= 48f && b.width.toDp().value >= 48f)
+            }
+        }
+        check("Dossiers", "Rechercher", "Non lus", "Nouveau message")
+        text("Inès Caron").performClick()
+        ui.waitForIdle()
+        check("Répondre", "À tous", "Archiver", "Supprimer", "Plus d’actions")
+        s.back()
+        ui.waitForIdle()
+        text("Maman").performTouchInput { longClick() }
+        ui.waitForIdle()
+        check("Archiver", "Supprimer", "Marquer lus", "Déplacer", "Plus d’actions")
+    }
+
     @Test fun filtreNonLus() {
         val f = start()
-        text("Non lus").performClick()
+        icon("Non lus").performClick()
         until { f.last("list")!!.contains("\"unread\":true") && !s.loading }
         text("Banque").assertDoesNotExist()
     }
 
     @Test fun rechercheAuClavier() {
         val f = start()
+        icon("Rechercher").performClick()
+        ui.waitForIdle()
+        shot("recherche")
         icon("Rechercher").performTextInput("de:zoe devis")
         icon("Rechercher").performImeAction()
         until { f.last("list")!!.contains("\"from\":\"zoe\"") }
@@ -198,7 +223,7 @@ class ScreensTest {
         shot("lecture")
         until { f.last("mark") != null }
         assertTrue(f.last("mark")!!.contains("\"seen\""))
-        text("À tous").performClick()
+        icon("À tous").performClick()
         val d = (s.stack.last() as Screen.Write).draft
         assertEquals(listOf("ines@studio-nord.fr"), d.to.map { it.email })
         shot("reponse")

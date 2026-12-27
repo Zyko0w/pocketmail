@@ -3,6 +3,7 @@ package app.pocket.mail
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,12 +11,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,21 +34,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -59,12 +59,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -87,7 +91,7 @@ fun Welcome(s: State) = Column(
 ) {
     Logo(76)
     Text("TOUS VOS MAILS,\nUNE SEULE POCHE", fontFamily = Display, fontSize = 30.sp, lineHeight = 31.sp, textAlign = TextAlign.Center)
-    Text("Gmail, Outlook, Yahoo, iCloud, Orange, Free et toute boîte IMAP. Rien n’est copié sur ce téléphone.", color = c.muted, textAlign = TextAlign.Center)
+    Text("Gmail, Outlook, Yahoo, iCloud, Orange, Free et toute boîte IMAP. Seuls les derniers mails sont gardés ici, chiffrés, puis effacés.", color = c.muted, textAlign = TextAlign.Center)
     Spacer(Modifier.height(4.dp))
     Btn("Ajouter un compte", Modifier.fillMaxWidth(), icon = Icons.plus) { s.open(Screen.AddAccount()) }
     Btn("Importer depuis mon PC", Modifier.fillMaxWidth(), Kind.Ghost, Icons.arrowsDownUp) { s.open(Screen.Settings) }
@@ -110,100 +114,144 @@ private fun FolderSheet(s: State, v: View, name: String, close: () -> Unit) = Mo
     }
 }
 
+/** Panneau des dossiers : il monte du bas, les boîtes courantes en tuiles, puis chaque compte. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Folders(s: State, close: () -> Unit, options: (View, String) -> Unit) = Column(
-    Modifier.width(300.dp).fillMaxHeight().background(c.surface).systemBarsPadding().verticalScroll(rememberScrollState()).padding(12.dp),
+private fun Folders(s: State, close: () -> Unit, options: (View, String) -> Unit) = ModalBottomSheet(
+    close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.raised,
 ) {
-    Row(Modifier.padding(8.dp, 10.dp, 8.dp, 16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { Logo(32); Title("Pocket.Mail", size = 17) }
-    for ((role, look) in ROLES) if (role != "all") {
-        val on = s.view == View.Role(role)
-        Line(look.second, look.first, on, onClick = { s.go(View.Role(role)); close() }, onLong = { options(View.Role(role), look.first) }) { if (role == "inbox" && s.unread(role) > 0) Count(s.unread(role), on) }
-    }
-    for (a in s.config.accounts) {
-        Row(Modifier.padding(12.dp, 10.dp, 0.dp, 0.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-            Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(tint(a.color)))
-            Text(a.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Tap(Icons.plus, "Nouveau dossier dans ${a.title}") { s.newFolder(a.id) }
+    val tall = LocalWindowInfo.current.containerDpSize.height * .72f
+    Column(Modifier.heightIn(max = tall).verticalScroll(rememberScrollState()).padding(12.dp, 0.dp, 12.dp, 16.dp)) {
+        val tiles = ROLES.filterKeys { it != "all" }.map { (role, look) -> Triple(role, look.first, look.second) }
+        for (line in (tiles + Triple("", "Réglages", Icons.gear)).chunked(4)) Row(Modifier.fillMaxWidth()) {
+            for ((role, name, icon) in line) {
+                val v = View.Role(role)
+                Tile(icon, name, s.view == v, if (role == "inbox") s.unread(role) else 0, onLong = { if (role.isNotEmpty()) { close(); options(v, name) } }) {
+                    close()
+                    if (role.isEmpty()) s.open(Screen.Settings) else s.go(v)
+                }
+            }
         }
-        val off = s.offline[a.id]
-        if (a.needsAuth || off?.code == "auth" || off?.code == "needs_reauth") Line(Icons.warning, "Reconnecter", tint = c.warn, onClick = { close(); s.open(Screen.AddAccount(a)) })
-        else if (off != null) Help(off.message ?: "Hors ligne", Modifier.padding(horizontal = 12.dp))
-        val order = ROLES.keys.toList()
-        for (f in s.folders[a.id].orEmpty().filter { it.selectable }.sortedWith(compareBy({ order.indexOf(it.role).let { i -> if (i < 0) 99 else i } }, { it.segments.joinToString("/") }))) {
-            val on = s.view == View.Path(a.id, f.path)
-            Line(ROLES[f.role]?.second ?: Icons.folder, f.title, on, onClick = { s.go(View.Path(a.id, f.path)); close() }, onLong = { options(View.Path(a.id, f.path), f.title) }) { if (f.unread > 0 && f.role !in setOf("trash", "sent", "drafts")) Count(f.unread, on) }
+        for (a in s.config.accounts) {
+            Row(Modifier.padding(12.dp, 10.dp, 0.dp, 0.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(tint(a.color)))
+                Text(a.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Tap(Icons.plus, "Nouveau dossier dans ${a.title}") { close(); s.newFolder(a.id) }
+            }
+            val off = s.offline[a.id]
+            if (a.needsAuth || off?.code == "auth" || off?.code == "needs_reauth") Line(Icons.warning, "Reconnecter", tint = c.warn, onClick = { close(); s.open(Screen.AddAccount(a)) })
+            else if (off != null) Help(off.message ?: "Hors ligne", Modifier.padding(horizontal = 12.dp))
+            val order = ROLES.keys.toList()
+            for (f in s.folders[a.id].orEmpty().filter { it.selectable }.sortedWith(compareBy({ order.indexOf(it.role).let { i -> if (i < 0) 99 else i } }, { it.segments.joinToString("/") }))) {
+                val on = s.view == View.Path(a.id, f.path)
+                Line(ROLES[f.role]?.second ?: Icons.folder, f.title, on, onClick = { close(); s.go(View.Path(a.id, f.path)) }, onLong = { close(); options(View.Path(a.id, f.path), f.title) }) { if (f.unread > 0 && f.role !in setOf("trash", "sent", "drafts")) Count(f.unread, on) }
+            }
         }
     }
-    HorizontalDivider(Modifier.padding(vertical = 12.dp), color = c.border)
-    Line(Icons.gear, "Réglages", onClick = { close(); s.open(Screen.Settings) })
+}
+
+/** Noms courts : quatre tuiles tiennent sur la largeur d'un petit téléphone. */
+private val SHORT = mapOf("Boîte de réception" to "Réception", "Indésirables" to "Spam")
+
+@Composable
+private fun RowScope.Tile(icon: String, name: String, on: Boolean, count: Int, onLong: () -> Unit, onClick: () -> Unit) = Box(Modifier.weight(1f).padding(3.dp)) {
+    Column(
+        Modifier.fillMaxWidth().height(76.dp).clip(radiusLarge).background(if (on) c.accent else c.high).combinedClickable(onLongClick = onLong, onClick = onClick).semantics { selected = on },
+        Arrangement.spacedBy(6.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+    ) {
+        Ic(icon, size = 25.dp, tint = if (on) Color.White else c.text)
+        Text(SHORT[name] ?: name, color = if (on) Color.White else c.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+    if (count > 0) Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { Count(count, !on) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ListScreen(s: State) {
-    val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    val focus = LocalFocusManager.current
     val list = rememberLazyListState()
     val open = remember { mutableStateListOf<MsgRef>() }
+    var folders by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(s.search.isNotEmpty()) }
     var moving by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf<Pair<View, String>?>(null) }
+    fun quitSearch() { searching = false; if (s.search.isNotEmpty()) { s.search = ""; s.refresh() } }
 
+    BackHandler(s.view != View.Role("inbox")) { s.go(View.Role("inbox")) }
+    BackHandler(s.filter != "all") { s.filter = "all"; s.refresh() }
+    BackHandler(searching, ::quitSearch)
     BackHandler(s.picked.isNotEmpty()) { s.picked.clear() }
-    BackHandler(s.picked.isEmpty() && !drawer.isOpen && s.view != View.Role("inbox")) { s.go(View.Role("inbox")) }
-    BackHandler(drawer.isOpen) { scope.launch { drawer.close() } }
 
     val groups = remember(s.rows, s.config.settings.threads, s.search) { if (s.config.settings.threads && s.search.isBlank()) threads(s.rows) else s.rows.map { listOf(it) } }
     val nearEnd by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 12 } }
     LaunchedEffect(nearEnd, s.next, s.loading) { if (nearEnd && s.next != null && !s.loading) s.more() }
     LaunchedEffect(s.view, s.filter) { list.scrollToItem(0) }
+    LaunchedEffect(s.view) { if (s.search.isEmpty()) searching = false }
 
-    ModalNavigationDrawer({ Folders(s, { scope.launch { drawer.close() } }) { v, name -> options = v to name } }, drawerState = drawer) {
-        Box(Modifier.fillMaxSize().background(c.bg)) {
-            Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                if (s.picked.isNotEmpty()) Selection(s) { moving = true }
-                else Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Tap(Icons.menu, "Dossiers", tint = c.text) { scope.launch { drawer.open() } }
-                    Title(s.title, Modifier.weight(1f).padding(horizontal = 4.dp))
-                    val role = s.role
-                    if (s.readable) Tap(Icons.checks, "Tout marquer comme lu", tint = c.text) { s.readAll(s.view, s.title) }
-                    if ((role == "trash" || role == "junk") && s.rows.isNotEmpty()) Tap(Icons.trash, "Vider le dossier", tint = c.bad) { s.emptyFolder(s.view, s.title) }
+    Column(Modifier.fillMaxSize().background(c.bg).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().background(if (s.picked.isEmpty()) c.bg else c.soft).heightIn(min = 52.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (s.picked.isNotEmpty()) {
+                Text("${s.picked.size} sélectionné${if (s.picked.size > 1) "s" else ""}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+                Tap(Icons.selectAll, "Tout sélectionner", tint = c.text) { s.selectAll() }
+                Tap(Icons.x, "Annuler la sélection", tint = c.text) { s.picked.clear() }
+            } else {
+                // Toucher le titre remonte en haut de la liste.
+                Title(s.title, Modifier.weight(1f).clickable(onClickLabel = "Revenir en haut") { scope.launch { list.animateScrollToItem(0) } }.padding(vertical = 10.dp))
+                if (s.readable) Tap(Icons.checks, "Tout marquer comme lu", tint = c.text) { s.readAll(s.view, s.title) }
+                if ((s.role == "trash" || s.role == "junk") && s.rows.isNotEmpty()) Tap(Icons.trash, "Vider le dossier", tint = c.bad) { s.emptyFolder(s.view, s.title) }
+            }
+        }
+        HorizontalDivider(color = c.border)
+        if (s.listError.isNotEmpty()) Box(Modifier.padding(12.dp)) { Note(Icons.warning, s.listError, bad = true) }
+        PullToRefreshBox(s.loading && s.next == null, s::refresh, Modifier.weight(1f)) {
+            LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 24.dp)) {
+                if (groups.isEmpty() && !s.loading && s.listError.isEmpty()) item {
+                    Column(Modifier.fillMaxWidth().padding(top = 90.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
+                        Ic(Icons.check, tint = c.dim, size = 30.dp)
+                        Text(if (s.search.isNotEmpty() || s.filter != "all") "Aucun message ne correspond." else "Rien ici. Profitez-en.", color = c.dim)
+                    }
                 }
-                OutlinedTextField(
-                    s.search, { s.search = it; if (it.isEmpty()) s.refresh() }, Modifier.fillMaxWidth().padding(horizontal = 14.dp).semantics { contentDescription = "Rechercher" },
-                    placeholder = { Text("Rechercher… ou de:zoe avec:pj", color = c.dim, maxLines = 1) }, leadingIcon = { Ic(Icons.search, tint = c.dim, size = 18.dp) },
-                    trailingIcon = if (s.search.isEmpty()) null else ({ Tap(Icons.x, "Effacer") { s.search = ""; s.refresh(); focus.clearFocus() } }),
-                    singleLine = true, shape = radius, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions { s.refresh(); focus.clearFocus() },
-                    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = c.strong, focusedBorderColor = c.accent),
-                )
-                Segments(listOf("all" to "Tous", "unread" to "Non lus", "flagged" to "Suivis"), s.filter, Modifier.padding(14.dp, 10.dp)) { s.filter = it; s.refresh() }
-                HorizontalDivider(color = c.border)
-                if (s.listError.isNotEmpty()) Box(Modifier.padding(12.dp)) { Note(Icons.warning, s.listError, bad = true) }
-                PullToRefreshBox(s.loading && s.next == null, s::refresh, Modifier.weight(1f)) {
-                    LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = 110.dp)) {
-                        if (groups.isEmpty() && !s.loading && s.listError.isEmpty()) item {
-                            Column(Modifier.fillMaxWidth().padding(top = 90.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) {
-                                Ic(Icons.check, tint = c.dim, size = 30.dp)
-                                Text(if (s.search.isNotEmpty() || s.filter != "all") "Aucun message ne correspond." else "Rien ici. Profitez-en.", color = c.dim)
-                            }
-                        }
-                        for (g in groups) {
-                            val expanded = g.size > 1 && g[0].ref in open
-                            items(if (expanded) g else g.take(1), key = { "${it.account}/${it.folder}/${it.uid}" }) { r ->
-                                val head = r === g[0]
-                                Mail(s, r, if (head && !expanded) g else listOf(r), if (head) g.size else 1, !head, expanded) { if (!open.remove(g[0].ref)) open.add(g[0].ref) }
-                            }
-                        }
+                for (g in groups) {
+                    val expanded = g.size > 1 && g[0].ref in open
+                    items(if (expanded) g else g.take(1), key = { "${it.account}/${it.folder}/${it.uid}" }) { r ->
+                        val head = r === g[0]
+                        Mail(s, r, if (head && !expanded) g else listOf(r), if (head) g.size else 1, !head, expanded) { if (!open.remove(g[0].ref)) open.add(g[0].ref) }
                     }
                 }
             }
-            if (s.picked.isEmpty()) FloatingActionButton(
-                { s.write() }, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp), RoundedCornerShape(16.dp), c.accent, Color.White,
-            ) { Ic(Icons.pencil, "Nouveau message", size = 24.dp) }
+        }
+        when {
+            s.picked.isNotEmpty() -> Selection(s) { moving = true }
+            searching -> SearchBar(s, ::quitSearch)
+            else -> Dock {
+                DockItem(Icons.folder, "Dossiers") { folders = true }
+                DockItem(Icons.search, "Rechercher") { searching = true }
+                DockItem(Icons.envelope, "Non lus", on = s.filter == "unread") { s.filter = if (s.filter == "unread") "all" else "unread"; s.refresh() }
+                DockItem(Icons.pencil, "Nouveau message", main = true, short = "Écrire") { s.write() }
+            }
         }
     }
+    if (folders) Folders(s, { folders = false }) { v, name -> options = v to name }
     if (moving) MoveSheet(s, s.selection) { moving = false }
     options?.let { (v, name) -> FolderSheet(s, v, name) { options = null } }
+}
+
+/** Champ de recherche juste au-dessus du clavier. */
+@Composable
+private fun SearchBar(s: State, quit: () -> Unit) {
+    val focus = LocalFocusManager.current
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { if (s.search.isEmpty()) field.requestFocus() }
+    Column(Modifier.fillMaxWidth().background(c.surface).imePadding().navigationBarsPadding()) {
+        HorizontalDivider(color = c.border)
+        OutlinedTextField(
+            s.search, { s.search = it }, Modifier.fillMaxWidth().padding(10.dp, 8.dp).focusRequester(field).semantics { contentDescription = "Rechercher" },
+            placeholder = { Text("Nom, mot, de:zoe, avec:pj…", color = c.dim, maxLines = 1) }, leadingIcon = { Ic(Icons.search, tint = c.dim, size = 22.dp) },
+            trailingIcon = { Tap(Icons.x, "Quitter la recherche", tint = c.text) { focus.clearFocus(); quit() } },
+            singleLine = true, shape = radiusLarge, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions { s.refresh(); focus.clearFocus() },
+            colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = c.strong, focusedBorderColor = c.accent),
+        )
+    }
 }
 
 @Composable
@@ -212,23 +260,19 @@ private fun Selection(s: State, move: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     var later by remember { mutableStateOf(false) }
     val seen = list.all { it.seen }
-    Row(Modifier.fillMaxWidth().background(c.soft).heightIn(min = 60.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Tap(Icons.x, "Annuler la sélection", tint = c.text) { s.picked.clear() }
-        Text("${list.size}", Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
-        Tap(Icons.selectAll, "Tout sélectionner", tint = c.text) { s.selectAll() }
-        Tap(Icons.archive, "Archiver", tint = c.text) { s.toRole(list, "archive") }
-        Tap(if (seen) Icons.envelope else Icons.envelopeOpen, if (seen) "Marquer non lus" else "Marquer lus", tint = c.text) { s.mark(list, "seen", !seen) }
-        Tap(Icons.trash, "Supprimer", tint = c.bad) { s.trash(list) }
+    val flagged = list.all { it.flagged }
+    Dock {
+        if (s.role in setOf("archive", "junk", "trash")) DockItem(Icons.tray, "Remettre en réception", short = "Réception") { s.toRole(list, "inbox") }
+        else DockItem(Icons.archive, "Archiver") { s.toRole(list, "archive") }
+        DockItem(Icons.trash, "Supprimer", tint = c.bad) { s.trash(list) }
+        DockItem(if (seen) Icons.envelope else Icons.envelopeOpen, if (seen) "Marquer non lus" else "Marquer lus", short = if (seen) "Non lu" else "Lu") { s.mark(list, "seen", !seen) }
+        DockItem(Icons.folderMove, "Déplacer") { move() }
+        DockItem(Icons.dots, "Plus d’actions", short = "Plus") { menu = true }
         Box {
-            Tap(Icons.dots, "Plus d’actions", tint = c.text) { menu = true }
             LaterMenu(later, { later = false }) { s.snooze(list, it) }
             DropdownMenu(menu, { menu = false }, containerColor = c.raised) {
-                val away = s.role in setOf("archive", "junk", "trash")
-                val flagged = list.all { it.flagged }
                 DropdownMenuItem({ Text("Me le rappeler plus tard…") }, { menu = false; later = true }, leadingIcon = { Ic(Icons.clock) })
-                DropdownMenuItem({ Text("Déplacer vers…") }, { menu = false; move() }, leadingIcon = { Ic(Icons.folderMove) })
                 DropdownMenuItem({ Text(if (flagged) "Ne plus suivre" else "Suivre") }, { menu = false; s.mark(list, "flagged", !flagged) }, leadingIcon = { Ic(Icons.star) })
-                if (away) DropdownMenuItem({ Text("Remettre en réception") }, { menu = false; s.toRole(list, "inbox") }, leadingIcon = { Ic(Icons.tray) })
                 DropdownMenuItem({ Text("Indésirable") }, { menu = false; s.toRole(list, "junk") }, leadingIcon = { Ic(Icons.spam) })
             }
         }
@@ -282,16 +326,16 @@ private fun Mail(s: State, r: Row, members: List<Row>, count: Int, child: Boolea
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         if (unread) Box(Modifier.size(8.dp).clip(CircleShape).background(c.accent).semantics { contentDescription = "Non lu" })
                         val who = if (s.role == "sent" || s.role == "drafts") r.to.joinToString { it.who }.ifEmpty { "Sans destinataire" } else r.from.who
-                        Text(who, Modifier.weight(1f), color = if (unread) c.text else c.muted, fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(who, Modifier.weight(1f), fontSize = 16.sp, color = if (unread) c.text else c.muted, fontWeight = if (unread) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (count > 1) Row(
-                            Modifier.clip(CircleShape).combinedClickable(onClickLabel = "Voir la conversation", onClick = toggle).background(c.high).padding(8.dp, 3.dp),
+                            Modifier.clip(CircleShape).combinedClickable(onClickLabel = "Voir la conversation", onClick = toggle).background(c.high).padding(11.dp, 6.dp),
                             Arrangement.spacedBy(3.dp), Alignment.CenterVertically,
                         ) { Ic(if (expanded) Icons.caretDown else Icons.caretRight, size = 10.dp, tint = c.muted); Text("$count", color = c.muted, fontFamily = Mono, fontSize = 11.sp, lineHeight = 14.sp) }
                         Text(shortDate(r.date), color = if (unread) c.accentText else c.dim, fontFamily = Mono, fontSize = 11.5.sp)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         r.tags.forEach { t -> Box(Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(tint(s.tag(t).color))) }
-                        Text(r.title, Modifier.weight(1f), color = if (unread) c.text else c.muted, fontSize = 14.sp, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(r.title, Modifier.weight(1f), color = if (unread) c.text else c.muted, fontSize = 15.sp, fontWeight = if (unread) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (r.answered) Ic(Icons.reply, "Répondu", size = 14.dp, tint = c.dim)
                         if (r.hasAttachments) Ic(Icons.paperclip, "Pièce jointe", size = 14.dp, tint = c.dim)
                         if (r.flagged) Ic(Icons.starFill, "Suivi", size = 15.dp, tint = c.warn)

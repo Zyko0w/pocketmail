@@ -158,11 +158,9 @@ fun WriteScreen(s: State, start: Screen.Write) {
     }
 
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-        Row(Modifier.heightIn(min = 60.dp).padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min = 52.dp).padding(start = 4.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Tap(Icons.x, "Fermer et garder le brouillon", tint = c.text) { close() }
             Column(Modifier.weight(1f)) { Title(if (start.draft.replied != null) "Répondre" else "Message", size = 17); if (saved.isNotEmpty()) Help(saved) }
-            Tap(Icons.paperclip, "Joindre un fichier", tint = c.text) { pick.launch(arrayOf("*/*")) }
-            Btn("Envoyer", icon = Icons.paperPlane, enabled = !busy) { send() }
         }
         HorizontalDivider(color = c.border)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
@@ -190,6 +188,12 @@ fun WriteScreen(s: State, start: Screen.Write) {
                 for (f in d.forwarded) Chip(f.name, "") { d = d.copy(forwarded = d.forwarded - f); dirty = true }
                 if (start.quote.isNotEmpty()) Help("Le message d’origine est joint à la suite du vôtre.", Modifier.padding(bottom = 20.dp))
             }
+        }
+        // Collée au clavier : envoyer et joindre restent sous le pouce pendant la frappe.
+        HorizontalDivider(color = c.border)
+        Row(Modifier.fillMaxWidth().background(c.surface).padding(12.dp, 8.dp), Arrangement.spacedBy(10.dp)) {
+            Btn("Joindre", Modifier.weight(1f), Kind.Ghost, Icons.paperclip) { pick.launch(arrayOf("*/*")) }
+            Btn("Envoyer", Modifier.weight(1.6f), icon = Icons.paperPlane, enabled = !busy) { send() }
         }
     }
 }
