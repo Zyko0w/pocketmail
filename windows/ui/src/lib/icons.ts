@@ -2,6 +2,8 @@
 import archive from '@phosphor-icons/core/regular/archive.svg?raw'
 import arrowClockwise from '@phosphor-icons/core/regular/arrow-clockwise.svg?raw'
 import arrowsDownUp from '@phosphor-icons/core/regular/swap.svg?raw'
+import arrowDown from '@phosphor-icons/core/regular/arrow-down.svg?raw'
+import arrowUp from '@phosphor-icons/core/regular/arrow-up.svg?raw'
 import bell from '@phosphor-icons/core/regular/bell.svg?raw'
 import broom from '@phosphor-icons/core/regular/broom.svg?raw'
 import clock from '@phosphor-icons/core/regular/clock.svg?raw'
@@ -57,7 +59,7 @@ import warning from '@phosphor-icons/core/regular/warning.svg?raw'
 import x from '@phosphor-icons/core/regular/x.svg?raw'
 
 export const icons = {
-  broom, clock, eye, highlighter, lock, lockOpen, minus, seal, palette, printer, archive, arrowClockwise, arrowsDownUp, bell, caretDown, caretRight, check, checks, copy, dots, download, envelope, envelopeOpen, file,
+  broom, clock, eye, highlighter, lock, lockOpen, minus, seal, palette, printer, archive, arrowClockwise, arrowDown, arrowsDownUp, arrowUp, bell, caretDown, caretRight, check, checks, copy, dots, download, envelope, envelopeOpen, file,
   folder, folderMove, forward, funnel, gear, image, info, link, list, moon, paperPlane, paperclip, pencil, plus, quotes, reply,
   replyAll, robot, search, selectAll, spam, star, starFill, tag, textB, textI, textU, trash, tray, user, warning, x
 }

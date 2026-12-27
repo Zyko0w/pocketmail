@@ -23,6 +23,42 @@
   }))
   let over = $state('')
 
+  // Ordre des boîtes : on fait glisser l'en-tête d'un compte. Les dossiers se replient pendant ce temps.
+  const BOX = 'application/x-pocketmail-box'
+  let dragging = $state('')
+  let target = $state<{ id: string, after: boolean } | null>(null)
+  function takeBox (e: DragEvent, id: string): void {
+    e.dataTransfer?.setData(BOX, id)
+    // Changer la page pendant « dragstart » annulerait le geste.
+    setTimeout(() => { dragging = id })
+  }
+  function overBox (e: DragEvent & { currentTarget: HTMLElement }): void {
+    if (!dragging || !e.dataTransfer?.types.includes(BOX)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    const boxes = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-box]')]
+    const next = boxes.find((b) => { const r = b.getBoundingClientRect(); return e.clientY < r.top + r.height / 2 })
+    target = { id: (next ?? boxes.at(-1))?.dataset.box ?? '', after: !next }
+  }
+  function dropBox (e: DragEvent): void {
+    if (!dragging || !target) return
+    e.preventDefault()
+    const others = store.accounts.filter((a) => a.id !== dragging)
+    const at = others.findIndex((a) => a.id === target?.id)
+    if (at >= 0) void store.placeAccount(dragging, at + (target.after ? 1 : 0))
+    dragging = ''
+    target = null
+  }
+  function boxMenu (e: MouseEvent, a: Account): void {
+    e.preventDefault()
+    const i = store.accounts.indexOf(a)
+    const items: Menu['items'] = []
+    if (i > 0) items.push({ name: 'Monter', icon: 'arrowUp', run: () => store.placeAccount(a.id, i - 1) })
+    if (i < store.accounts.length - 1) items.push({ name: 'Descendre', icon: 'arrowDown', run: () => store.placeAccount(a.id, i + 1) })
+    items.push({ name: 'Nouveau dossier', icon: 'plus', run: () => addFolder(a) })
+    store.menu = { x: e.clientX, y: e.clientY, items }
+  }
+
   const sorted = (a: Account): Folder[] => (store.folders.get(a.id) ?? []).toSorted((x, y) =>
     ORDER.indexOf(x.role) - ORDER.indexOf(y.role) || x.segments.join('/').localeCompare(y.segments.join('/'), 'fr'))
   const isRole = (role: Role): boolean => store.screen === 'mail' && store.view.kind === 'role' && store.view.role === role
@@ -78,7 +114,7 @@
   }
 </script>
 
-<aside class="sidebar">
+<aside class="sidebar" ondragover={overBox} ondrop={dropBox}>
   <div class="brand"><Logo /><span>Pocket<b>.</b>Mail</span></div>
   <div class="write">
     <button type="button" class="btn primary" onclick={() => store.write()}><Icon name="pencil" /> Nouveau message</button>
@@ -112,32 +148,35 @@
     {#each store.accounts as a (a.id)}
       {const s = $derived(store.status.get(a.id))}
       {const bad = $derived(a.needsAuth || (s && !s.online))}
-      <div class="account">
-        <button type="button" class="head" aria-expanded={!closed.has(a.id)} title={a.email}
-          onclick={() => { if (!closed.delete(a.id)) closed.add(a.id) }}>
-          <span class="swatch" style:background={a.color}></span>
-          <span class="truncate">{a.label || a.email}</span>
-          {#if bad}<span class="dot bad" title={s?.message ?? 'Compte à reconnecter'}></span>{/if}
-          <span class="caret"><Icon name="caretDown" size={12} /></span>
-        </button>
-        <button type="button" class="icon-btn add" title="Nouveau dossier" aria-label="Nouveau dossier dans {a.email}" onclick={() => addFolder(a)}><Icon name="plus" size={13} /></button>
-      </div>
-      {#if bad && (a.needsAuth || s?.code === 'auth' || s?.code === 'needs_reauth')}
-        <button type="button" class="item warn" onclick={() => { store.adding = a }}><Icon name="warning" /> Reconnecter</button>
-      {/if}
-      {#if !closed.has(a.id)}
-        {#each sorted(a) as f (f.path)}
-          {const depth = $derived(f.role ? 0 : f.segments.length - 1 - (f.segments[0]?.toUpperCase() === 'INBOX' || f.segments[0]?.startsWith('[') ? 1 : 0))}
-          <button type="button" class={['item', over === a.id + f.path && 'over']} disabled={!f.selectable} style:padding-left="{10 + Math.max(0, depth) * 14}px"
-            aria-current={isFolder(a.id, f.path) ? 'page' : undefined} title={f.segments.join(' / ')}
-            onclick={() => go({ kind: 'folder', account: a.id, path: f.path })} oncontextmenu={(e) => menu(e, { kind: 'folder', account: a.id, path: f.path }, folderName(f), f)}
-            ondragover={(e) => { if (e.dataTransfer?.types.includes('application/x-pocketmail')) { e.preventDefault(); over = a.id + f.path } }}
-            ondragleave={() => { over = '' }} ondrop={(e) => dropped(e, a.id, f.path)}>
-            <Icon name={(f.role && ICONS[f.role]) || 'folder'} /> <span class="truncate">{folderName(f)}</span>
-            {#if f.unread && f.role !== 'trash' && f.role !== 'drafts' && f.role !== 'sent'}<span class="count">{f.unread}</span>{/if}
+      <section class={['box', dragging === a.id && 'moving', target?.id === a.id && dragging !== a.id && (target.after ? 'below' : 'above')]} aria-label={a.label || a.email} data-box={a.id}>
+        <div class="account" role="group" draggable={store.accounts.length > 1} oncontextmenu={(e) => boxMenu(e, a)}
+          ondragstart={(e) => takeBox(e, a.id)} ondragend={() => { dragging = ''; target = null }}>
+          <button type="button" class="head" aria-expanded={!closed.has(a.id)} title={store.accounts.length > 1 ? `${a.email} · faites glisser pour déplacer` : a.email}
+            onclick={() => { if (!closed.delete(a.id)) closed.add(a.id) }}>
+            <span class="swatch" style:background={a.color}></span>
+            <span class="truncate">{a.label || a.email}</span>
+            {#if bad}<span class="dot bad" title={s?.message ?? 'Compte à reconnecter'}></span>{/if}
+            <span class="caret"><Icon name="caretDown" size={12} /></span>
           </button>
-        {/each}
-      {/if}
+          <button type="button" class="icon-btn add" title="Nouveau dossier" aria-label="Nouveau dossier dans {a.email}" onclick={() => addFolder(a)}><Icon name="plus" size={13} /></button>
+        </div>
+        {#if bad && (a.needsAuth || s?.code === 'auth' || s?.code === 'needs_reauth')}
+          <button type="button" class="item warn" onclick={() => { store.adding = a }}><Icon name="warning" /> Reconnecter</button>
+        {/if}
+        {#if !closed.has(a.id) && !dragging}
+          {#each sorted(a) as f (f.path)}
+            {const depth = $derived(f.role ? 0 : f.segments.length - 1 - (f.segments[0]?.toUpperCase() === 'INBOX' || f.segments[0]?.startsWith('[') ? 1 : 0))}
+            <button type="button" class={['item', over === a.id + f.path && 'over']} disabled={!f.selectable} style:padding-left="{10 + Math.max(0, depth) * 14}px"
+              aria-current={isFolder(a.id, f.path) ? 'page' : undefined} title={f.segments.join(' / ')}
+              onclick={() => go({ kind: 'folder', account: a.id, path: f.path })} oncontextmenu={(e) => menu(e, { kind: 'folder', account: a.id, path: f.path }, folderName(f), f)}
+              ondragover={(e) => { if (e.dataTransfer?.types.includes('application/x-pocketmail')) { e.preventDefault(); over = a.id + f.path } }}
+              ondragleave={() => { over = '' }} ondrop={(e) => dropped(e, a.id, f.path)}>
+              <Icon name={(f.role && ICONS[f.role]) || 'folder'} /> <span class="truncate">{folderName(f)}</span>
+              {#if f.unread && f.role !== 'trash' && f.role !== 'drafts' && f.role !== 'sent'}<span class="count">{f.unread}</span>{/if}
+            </button>
+          {/each}
+        {/if}
+      </section>
     {/each}
   </nav>
 
@@ -156,7 +195,12 @@
   .write .btn { width: 100%; }
   nav { flex: 1; min-height: 0; padding: 6px 12px 14px; overflow-y: auto; }
   .group { padding: 10px 10px 6px; color: var(--text-dim); }
-  .account { display: flex; align-items: center; margin-top: 14px; }
+  .box { position: relative; padding-top: 14px; }
+  .box.moving { opacity: 0.45; }
+  .box.above::before, .box.below::after { content: ''; position: absolute; left: 4px; right: 4px; height: 2px; border-radius: 2px; background: var(--accent); }
+  .box.above::before { top: 6px; }
+  .box.below::after { bottom: -6px; }
+  .account { display: flex; align-items: center; }
   .head { display: flex; align-items: center; gap: 9px; flex: 1; min-width: 0; min-height: 30px; padding: 0 10px; border: 0; border-radius: var(--radius); background: transparent; color: var(--text); font-size: 12.5px; font-weight: 600; text-align: left; cursor: pointer; }
   .swatch { flex: none; width: 8px; height: 8px; border-radius: 3px; }
   .caret { display: inline-flex; margin-left: auto; color: var(--text-dim); transition: rotate var(--duration) var(--ease); }

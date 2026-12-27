@@ -129,6 +129,15 @@ class Store {
     if (this.view.kind === 'folder' && !this.account(this.view.account)) this.go({ kind: 'role', role: 'inbox' })
   }
 
+  /** Place un compte à la position donnée de la barre latérale. */
+  async placeAccount (id: string, to: number): Promise<void> {
+    const before = this.accounts
+    const moved = this.account(id)
+    if (!moved || before.indexOf(moved) === to) return
+    this.accounts = before.filter((a) => a !== moved).toSpliced(to, 0, moved)
+    if (!await this.run(() => api.orderAccounts(this.accounts.map((a) => a.id)))) this.accounts = before
+  }
+
   async loadFolders (id: string): Promise<void> {
     try {
       this.folders.set(id, await api.folders(id, true))

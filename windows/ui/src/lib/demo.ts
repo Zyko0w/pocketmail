@@ -71,7 +71,7 @@ export function installDemo (): void {
     preview: async () => await (await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==')).arrayBuffer(),
     senders: () => lines.map(([name, email, , a], i) => ({ from: { name, email }, count: 412 - i * 47, unread: 300 - i * 30, size: 90_000_000 - i * 9_000_000, last: Date.now() / 1000 - i * 90_000, isList: i % 2 === 0, sample: { account: a, folder: 'INBOX', uid: 240 - i }, messages: [] })),
     move_messages: ({ messages, folder }: { messages: MsgRef[], folder: string }) => { for (const m of messages) (rows.find(is(m)) as Row).folder = folder },
-    clean_html: ({ html }: { html: string }) => html, suggest: () => [{ name: 'Inès Caron', email: 'ines@studio-nord.fr' }], set_settings: () => null, set_rules: () => null,
+    clean_html: ({ html }: { html: string }) => html, suggest: () => [{ name: 'Inès Caron', email: 'ines@studio-nord.fr' }], set_settings: () => null, order_accounts: ({ ids }: { ids: string[] }) => { accounts.sort((x, y) => ids.indexOf(x.id) - ids.indexOf(y.id)) }, set_rules: () => null,
     save_draft: () => ({ account: 'a', folder: 'Drafts', uid: 1 }), send: () => 'x1', cancel_send: () => true,
     discover: ({ email }: { email: string }) => ({ name: 'Gmail', imap: server('imap.gmail.com', 993), smtp: server('smtp.gmail.com', 465), username: email, auth: ['google', 'password'], ready: ['google'], hint: 'Activez la validation en deux étapes, puis créez un mot de passe d’application.', helpUrl: 'https://myaccount.google.com/apppasswords', certain: true })
   }

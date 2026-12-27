@@ -273,6 +273,18 @@ class ScreensTest {
         assertTrue(f.last("read_all")!!.contains("Voyages"))
     }
 
+    @Test fun ordreDesBoites() {
+        val f = start()
+        val (first, second) = s.config.accounts
+        icon("Dossiers").performClick()
+        icon("Changer l’ordre des boîtes").performScrollTo().performClick()
+        icon("Monter ${first.title}").assertIsNotEnabled()
+        icon("Descendre ${first.title}").performClick()
+        until { f.last("order_accounts") != null }
+        assertEquals(listOf(second.id, first.id), s.config.accounts.map { it.id })
+        shot("ordre")
+    }
+
     // Sans écran : Robolectric se bloque dès qu'une boîte de dialogue contient un champ de texte.
     @Test fun renommerUnDossier() {
         val f = Fake()

@@ -91,6 +91,7 @@ export const api = {
   addPasswordAccount: (account: Account, password: string) => invoke<Account>('add_password_account', { account, password }),
   addOauthAccount: (account: Account) => invoke<Account>('add_oauth_account', { account }),
   updateAccount: (account: Account) => invoke('update_account', { account }),
+  orderAccounts: (ids: string[]) => invoke('order_accounts', { ids }),
   removeAccount: (id: string) => invoke('remove_account', { id }),
   reconnect: () => invoke('reconnect'),
   setSettings: (settings: Settings) => invoke('set_settings', { settings }),

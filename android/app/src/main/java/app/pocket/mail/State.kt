@@ -129,6 +129,16 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         refresh()
     }
 
+    /** Monte (-1) ou descend (+1) un compte dans la liste. */
+    fun moveAccount(id: String, by: Int) {
+        val before = config.accounts
+        val from = before.indexOfFirst { it.id == id }
+        if (from < 0 || from + by !in before.indices) return
+        val next = before.toMutableList().apply { add(from + by, removeAt(from)) }
+        config = config.copy(accounts = next)
+        run({ config = config.copy(accounts = before) }) { api.raw("order_accounts") { arg("ids", next.map { it.id }) } }
+    }
+
     fun loadFolders(id: String) {
         scope.launch {
             try {

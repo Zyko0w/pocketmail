@@ -4152,7 +4152,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "notify-rust",
  "pocketmail-core",
@@ -4171,7 +4171,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail-android"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "jni 0.22.5",
  "pocketmail-core",
@@ -4183,7 +4183,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "aes",
  "ammonia",

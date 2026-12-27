@@ -120,10 +120,26 @@ private fun FolderSheet(s: State, v: View, name: String, close: () -> Unit) = Mo
     }
 }
 
+/** Ordre des boîtes : la feuille reste ouverte tant qu'on déplace. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun OrderSheet(s: State, close: () -> Unit) = ModalBottomSheet(close, containerColor = c.raised) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(12.dp, 0.dp, 12.dp, 24.dp)) {
+        Title("Ordre des boîtes", Modifier.padding(12.dp, 4.dp, 12.dp, 12.dp), 17)
+        val all = s.config.accounts
+        for ((i, a) in all.withIndex()) Row(Modifier.fillMaxWidth().padding(start = 12.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(tint(a.color)))
+            Text(a.title, Modifier.weight(1f), fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Tap(Icons.arrowUp, "Monter ${a.title}", i > 0, c.text) { s.moveAccount(a.id, -1) }
+            Tap(Icons.arrowDown, "Descendre ${a.title}", i < all.lastIndex, c.text) { s.moveAccount(a.id, 1) }
+        }
+    }
+}
+
 /** Panneau des dossiers : il monte du bas, les boîtes courantes en tuiles, puis chaque compte. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Folders(s: State, close: () -> Unit, options: (View, String) -> Unit) = ModalBottomSheet(
+private fun Folders(s: State, close: () -> Unit, order: () -> Unit, options: (View, String) -> Unit) = ModalBottomSheet(
     close, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = c.raised,
 ) {
     val tall = LocalWindowInfo.current.containerDpSize.height * .72f
@@ -144,6 +160,7 @@ private fun Folders(s: State, close: () -> Unit, options: (View, String) -> Unit
             Row(Modifier.padding(12.dp, 10.dp, 0.dp, 0.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
                 Box(Modifier.size(10.dp).clip(RoundedCornerShape(3.dp)).background(tint(a.color)))
                 Text(a.title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (s.config.accounts.size > 1 && a == s.config.accounts.first()) Tap(Icons.arrowsDownUp, "Changer l’ordre des boîtes") { close(); order() }
                 Tap(Icons.plus, "Nouveau dossier dans ${a.title}") { close(); s.newFolder(a.id) }
             }
             val off = s.offline[a.id]
@@ -180,6 +197,7 @@ fun ListScreen(s: State) {
     val list = rememberLazyListState()
     val open = remember { mutableStateListOf<MsgRef>() }
     var folders by remember { mutableStateOf(false) }
+    var ordering by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(s.search.isNotEmpty()) }
     var moving by remember { mutableStateOf(false) }
     var options by remember { mutableStateOf<Pair<View, String>?>(null) }
@@ -239,7 +257,8 @@ fun ListScreen(s: State) {
             }
         }
     }
-    if (folders) Folders(s, { folders = false }) { v, name -> options = v to name }
+    if (ordering) OrderSheet(s) { ordering = false }
+    if (folders) Folders(s, { folders = false }, { ordering = true }) { v, name -> options = v to name }
     if (moving) MoveSheet(s, s.selection) { moving = false }
     options?.let { (v, name) -> FolderSheet(s, v, name) { options = null } }
 }

@@ -487,6 +487,14 @@ impl MailService {
         Ok(())
     }
 
+    /// Range les comptes dans l'ordre donné ; ceux qui n'y figurent pas restent à la fin.
+    pub fn order_accounts(&self, ids: &[String]) -> Result<()> {
+        self.config.update(|c| {
+            c.order(ids);
+            Ok(())
+        })
+    }
+
     pub fn remove_account(&self, id: &str) -> Result<()> {
         self.secrets.delete(&secret_key(id))?;
         self.config.update(|c| {

@@ -26,6 +26,13 @@ pub struct Config {
     pub keys: Vec<ContactKey>,
 }
 
+impl Config {
+    pub fn order(&mut self, ids: &[String]) {
+        let rank = |a: &Account| ids.iter().position(|id| *id == a.id).unwrap_or(ids.len());
+        self.accounts.sort_by_key(rank);
+    }
+}
+
 pub struct ConfigStore {
     path: PathBuf,
     state: RwLock<(Config, Option<SystemTime>)>,
@@ -103,5 +110,31 @@ impl ConfigStore {
             .find(|a| a.id == id)
             .cloned()
             .ok_or_else(|| Error::NotFound(format!("compte {id}")))
+    }
+}
+
+#[cfg(test)]
+#[expect(clippy::unwrap_used, reason = "tests")]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn unlisted_accounts_stay_last_in_their_order() {
+        let server = json!({ "host": "mail.fr", "port": 993, "security": "tls" });
+        let account = |id: &str| -> Account {
+            serde_json::from_value(json!({
+                "id": id, "email": "", "username": "", "auth": "password", "imap": server, "smtp": server
+            }))
+            .unwrap()
+        };
+        let mut c = Config {
+            accounts: ["a", "b", "c", "d"].map(account).to_vec(),
+            ..Config::default()
+        };
+        c.order(&["d".into(), "gone".into(), "b".into()]);
+        let ids: Vec<_> = c.accounts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["d", "b", "a", "c"]);
     }
 }

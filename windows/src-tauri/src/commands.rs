@@ -136,6 +136,11 @@ fn update_account(app: AppHandle, mail: Mail<'_>, account: Account) -> Result<()
 }
 
 #[tauri::command]
+fn order_accounts(mail: Mail<'_>, ids: Vec<String>) -> Result<()> {
+    mail.order_accounts(&ids)
+}
+
+#[tauri::command]
 fn remove_account(app: AppHandle, mail: Mail<'_>, id: String) -> Result<()> {
     desktop::unwatch(&app, &id);
     mail.remove_account(&id)
@@ -709,6 +714,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         add_password_account,
         add_oauth_account,
         update_account,
+        order_accounts,
         remove_account,
         reconnect,
         set_settings,

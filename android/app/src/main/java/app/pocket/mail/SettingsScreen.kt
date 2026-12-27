@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -40,7 +41,12 @@ fun SettingsScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding()
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(16.dp)) {
         Panel("Comptes") {
             for (a in s.config.accounts) { AccountRow(s, a); HorizontalDivider(color = c.line) }
-            Box(Modifier.padding(16.dp, 12.dp)) { Btn("Ajouter un compte", icon = Icons.plus) { s.open(Screen.AddAccount()) } }
+            var ordering by remember { mutableStateOf(false) }
+            FlowRow(Modifier.padding(16.dp, 12.dp), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                Btn("Ajouter un compte", icon = Icons.plus) { s.open(Screen.AddAccount()) }
+                if (s.config.accounts.size > 1) Btn("Changer l’ordre", kind = Kind.Ghost, icon = Icons.arrowsDownUp) { ordering = true }
+            }
+            if (ordering) OrderSheet(s) { ordering = false }
         }
         Transfer(s)
         if (s.config.accounts.isEmpty()) return@Column

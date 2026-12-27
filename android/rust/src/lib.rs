@@ -195,6 +195,7 @@ impl Bridge {
                 reply(s.add_oauth_account(arg(&v, "account")?, open).await?)
             }
             "update_account" => reply(s.update_account(arg(&v, "account")?)?),
+            "order_accounts" => reply(s.order_accounts(&arg::<Vec<String>>(&v, "ids")?)?),
             "remove_account" => reply(s.remove_account(&arg::<String>(&v, "id")?)?),
             "set_settings" => reply(s.set_settings(arg(&v, "settings")?)?),
             "set_google_secret" => reply(s.set_google_secret(&arg::<String>(&v, "secret")?)?),
