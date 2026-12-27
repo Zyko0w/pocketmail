@@ -10,7 +10,7 @@ const account = (id: string, email: string, label: string, color: string): Accou
 const accounts = [account('a', 'camille@gmail.com', 'Perso', '#2f6af5'), account('b', 'c.martin@studio-nord.fr', 'Studio Nord', '#e59a2f')]
 const settings: Settings = {
   theme: (new URLSearchParams(location.search).get('theme') ?? 'dark') as Settings['theme'], density: 'comfortable', layout: 'columns', threads: true,
-  remoteImages: false, trustedSenders: [], markReadSecs: 1, undoSendSecs: 10, notifications: true, instant: false, closeToTray: true, googleClientId: '', microsoftClientId: '',
+  remoteImages: false, trustedSenders: [], markReadSecs: 1, undoSendSecs: 10, notifications: true, saveBattery: false, closeToTray: true, googleClientId: '', microsoftClientId: '',
   mcp: { enabled: true, organize: true, send: 'drafts', hiddenAccounts: [] },
   tags: [['$label1', 'Important', '#e5484d'], ['$label2', 'Travail', '#e08a1e'], ['$label3', 'Personnel', '#1f9d61'], ['$label4', 'À faire', '#2b8fd0'], ['$label5', 'Plus tard', '#b04fd1']].map(([id, name, color]) => ({ id, name, color }) as Tag),
   templates: [{ id: 't', name: 'Accusé de réception', subject: 'Bien reçu', html: '<p>Bonjour,</p><p>Bien reçu, je reviens vers vous.</p>' }],

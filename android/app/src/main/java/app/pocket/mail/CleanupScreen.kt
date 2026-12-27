@@ -111,7 +111,7 @@ fun CleanupScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding())
 fun LaterScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding()) {
     TopBar("En attente") { s.back() }
     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 90.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Help("Application fermée, Android réveille Pocket Mail toutes les 15 minutes environ : un départ ou un retour peut avoir ce retard.") }
+        item { Help("Application fermée, un départ ou un retour peut avoir 15 minutes de retard environ.") }
         if (s.config.later.isEmpty()) item { Text("Rien en attente.", color = c.muted) }
         items(s.config.later.sortedBy { it.at }, key = { it.id }) { l ->
             Column(Modifier.fillMaxWidth().clip(radiusLarge).background(c.surface).padding(16.dp), Arrangement.spacedBy(10.dp)) {

@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 
 @Composable
 fun SettingsScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
@@ -65,14 +66,20 @@ fun SettingsScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding()
             }
         }
         Panel("Lecture et envoi") {
-            val app = LocalContext.current.applicationContext as? App
-            Toggle("Notifications", v.notifications, "Relève toutes les 15 minutes environ, pour ménager la batterie. Immédiate quand l’application est ouverte.") { on -> s.settings { it.copy(notifications = on) }; app?.let { Listen.follow(it, s.config) } }
+            Toggle("Notifications", v.notifications, "Dès l’arrivée du mail, même application fermée.") { on -> s.settings { it.copy(notifications = on) } }
             if (v.notifications) {
                 val context = LocalContext.current
-                Toggle("Notifications immédiates", v.instant, "Prévient dès l’arrivée du mail, application fermée. Android affiche une notification discrète en permanence, et la batterie s’use un peu plus.") { on ->
-                    s.settings { it.copy(instant = on) }
-                    app?.let { Listen.follow(it, s.config) }
-                    if (on) Listen.askBattery(context)
+                Toggle("Économiser la batterie", v.saveBattery, "Les mails arrivent alors avec 15 minutes de retard environ.") { on ->
+                    s.settings { it.copy(saveBattery = on) }
+                    if (!on) Listen.askBattery(context)
+                }
+                if (!v.saveBattery) {
+                    var hidden by remember { mutableStateOf(Listen.hidden(context)) }
+                    LifecycleResumeEffect(Unit) { hidden = Listen.hidden(context); onPauseOrDispose { } }
+                    if (!hidden) Column(Modifier.padding(16.dp, 4.dp, 16.dp, 14.dp), Arrangement.spacedBy(8.dp)) {
+                        Btn("Masquer la notification permanente", kind = Kind.Ghost) { runCatching { context.startActivity(Listen.hiding(context)) } }
+                        Help("Android l’affiche tant que Pocket Mail reste à l’écoute. Désactivez-la dans la page qui s’ouvre : vos mails continueront d’arriver.")
+                    }
                 }
             }
             HorizontalDivider(color = c.line)

@@ -2,6 +2,7 @@ package app.pocket.mail
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.MailTo
 import android.os.Build
 import android.os.Bundle
@@ -67,11 +68,23 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(bars, bars)
             }
             LaunchedEffect(s.config.accounts.isNotEmpty()) {
-                if (Build.VERSION.SDK_INT >= 33 && s.config.accounts.isNotEmpty() && s.config.settings.notifications) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+                if (s.config.accounts.isEmpty() || !s.config.settings.notifications) return@LaunchedEffect
+                if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0) else battery()
+            }
+            // Compte ajouté ou réglage changé : la surveillance suit aussitôt.
+            LaunchedEffect(s.ready, s.config.accounts.any { it.enabled }, s.config.settings.notifications, s.config.settings.saveBattery) {
+                if (s.ready) Listen.follow(app, s.config)
             }
             PocketTheme(theme) { Root(s) }
         }
     }
+
+    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, names, results)
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) battery()
+    }
+
+    private fun battery() { if (!app.state.config.settings.saveBattery) Listen.askBatteryOnce(this) }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); mailto(intent) }
 

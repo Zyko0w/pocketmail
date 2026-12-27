@@ -12,7 +12,7 @@ export interface Account {
 export interface Settings {
   theme: 'system' | 'light' | 'dark', density: 'comfortable' | 'compact', layout: 'columns' | 'rows'
   threads: boolean, remoteImages: boolean, trustedSenders: string[], markReadSecs: number, undoSendSecs: number
-  notifications: boolean, instant: boolean, closeToTray: boolean, googleClientId: string, microsoftClientId: string
+  notifications: boolean, saveBattery: boolean, closeToTray: boolean, googleClientId: string, microsoftClientId: string
   mcp: { enabled: boolean, organize: boolean, send: 'off' | 'drafts' | 'send', hiddenAccounts: string[] }
   tags: Tag[], templates: Template[], favorites: Source[], watched: Source[]
   keepDays: number, keepMb: number, cleanLinks: boolean, checkUpdates: boolean, sidebarWidth: number, listWidth: number

@@ -25,7 +25,7 @@ import kotlinx.serialization.Serializable
 @Serializable data class Settings(
     val theme: String = "system", val density: String = "comfortable", val layout: String = "columns", val threads: Boolean = true,
     val remoteImages: Boolean = false, val trustedSenders: List<String> = emptyList(), val markReadSecs: Int = 1, val undoSendSecs: Int = 10,
-    val notifications: Boolean = true, val instant: Boolean = false, val closeToTray: Boolean = true, val googleClientId: String = "", val microsoftClientId: String = "",
+    val notifications: Boolean = true, val saveBattery: Boolean = false, val closeToTray: Boolean = true, val googleClientId: String = "", val microsoftClientId: String = "",
     val mcp: Mcp = Mcp(), val tags: List<Tag> = emptyList(), val templates: List<Template> = emptyList(),
     val favorites: List<Source> = emptyList(), val watched: List<Source> = emptyList(), val keepDays: Int = 7, val keepMb: Int = 200,
     val cleanLinks: Boolean = true, val checkUpdates: Boolean = true, val sidebarWidth: Int = 240, val listWidth: Int = 400,

@@ -1,6 +1,7 @@
 package app.pocket.mail
 
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
@@ -13,14 +14,15 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
-import android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+import android.provider.Settings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Notifications immédiates (option) : garde les connexions aux boîtes ouvertes, application fermée.
- * Aucun serveur intermédiaire. Android impose une notification visible pendant ce temps.
+ * Notifications immédiates : garde les connexions aux boîtes ouvertes, application fermée.
+ * Aucun serveur intermédiaire. Android impose une notification
+ * pendant ce temps, que seul l'utilisateur peut masquer.
  */
 class Listen : Service() {
     private val app get() = application as App
@@ -50,7 +52,8 @@ class Listen : Service() {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(this, App.WATCH).setSmallIcon(R.drawable.ic_notify).setColor(getColor(R.color.brand))
-            .setContentTitle("Notifications immédiates").setContentText("Pocket Mail surveille vos boîtes.").setContentIntent(open).setShowWhen(false).build()
+            .setContentTitle("Notifications immédiates").setContentText("Vous pouvez masquer ce message.").setContentIntent(open).setShowWhen(false)
+            .addAction(Notification.Action.Builder(null, "Masquer", PendingIntent.getActivity(this, 1, hiding(this), PendingIntent.FLAG_IMMUTABLE)).build()).build()
         // Refusé depuis l'arrière-plan dans certains cas : la relève périodique continue seule.
         val shown = runCatching {
             if (Build.VERSION.SDK_INT >= 34) startForeground(2, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) else startForeground(2, n)
@@ -70,15 +73,32 @@ class Listen : Service() {
     companion object {
         /** Démarre ou arrête le service selon les réglages. */
         fun follow(context: Context, config: Config) {
-            val on = config.settings.run { notifications && instant } && config.accounts.any { it.enabled }
+            val on = config.settings.run { notifications && !saveBattery } && config.accounts.any { it.enabled }
+            // Déjà lancé : le relancer ferait revenir la notification que l'utilisateur a balayée.
+            if (on && (context.applicationContext as? App)?.listening == true) return
             val i = Intent(context, Listen::class.java)
             runCatching { if (on) context.startForegroundService(i) else context.stopService(i) }
+        }
+
+        /** Page d'Android où couper cette notification, et elle seule. Le service continue sans elle. */
+        fun hiding(context: Context) = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, App.WATCH)
+
+        fun hidden(context: Context) =
+            context.getSystemService(NotificationManager::class.java).getNotificationChannel(App.WATCH)?.importance == NotificationManager.IMPORTANCE_NONE
+
+        /** Une seule demande d'office ; ensuite, seulement si l'utilisateur revient sur ce réglage. */
+        fun askBatteryOnce(context: Context) {
+            val prefs = context.getSharedPreferences("asked", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("battery", false)) return
+            prefs.edit().putBoolean("battery", true).apply()
+            askBattery(context)
         }
 
         /** Sans cette exception, Android coupe le réseau quand le téléphone reste immobile. */
         fun askBattery(context: Context) {
             if (context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)) return
-            runCatching { context.startActivity(Intent(ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))) }
+            runCatching { context.startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))) }
         }
     }
 }

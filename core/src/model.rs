@@ -152,8 +152,8 @@ pub struct Settings {
     pub mark_read_secs: u32,
     pub undo_send_secs: u32,
     pub notifications: bool,
-    /// Téléphone : rester connecté pour prévenir dès l'arrivée, au lieu d'une relève régulière.
-    pub instant: bool,
+    /// Téléphone : relève régulière, au lieu de rester connecté pour prévenir dès l'arrivée.
+    pub save_battery: bool,
     pub close_to_tray: bool,
     pub google_client_id: String,
     pub microsoft_client_id: String,
@@ -187,7 +187,7 @@ impl Default for Settings {
             mark_read_secs: 1,
             undo_send_secs: 10,
             notifications: true,
-            instant: false,
+            save_battery: false,
             close_to_tray: true,
             google_client_id: String::new(),
             microsoft_client_id: String::new(),

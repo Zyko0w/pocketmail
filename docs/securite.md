@@ -39,7 +39,7 @@ WebView2 tourne en navigation privée. Windows peut toutefois écrire de la mém
 - **Mails** : même réserve chiffrée et plafonnée que sur PC, dans le stockage privé de l'application. Aucune sauvegarde de l'application dans le nuage.
 - **Certificats** : vérifiés par Android. HTTP est interdit, sauf pour les listes de révocation signées des autorités.
 - **Affichage** : même nettoyage en Rust, WebView sans script, sans cache, sans accès aux fichiers, sans réseau hors images autorisées.
-- **Autorisations** : réseau, notifications, et reprise de la relève au démarrage, service permanent si vous activez les notifications immédiates (connexion directe à vos boîtes, sans serveur intermédiaire). Ni contacts, ni stockage.
+- **Autorisations** : réseau, notifications, et reprise de la relève au démarrage, service permanent pour les notifications immédiates (connexion directe à vos boîtes, sans serveur intermédiaire). Ni contacts, ni stockage.
 - **Écran verrouillé** : les notifications ne montrent ni expéditeur ni objet si vous masquez le contenu sensible dans Android.
 
 ## Limite

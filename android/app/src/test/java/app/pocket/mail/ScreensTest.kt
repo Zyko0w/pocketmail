@@ -366,11 +366,11 @@ class ScreensTest {
     @Test fun surveillanceSelonLesReglages() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val shadow = org.robolectric.Shadows.shadowOf(context)
-        Listen.follow(context, Fake.sample)
+        Listen.follow(context, Fake.sample.copy(settings = Fake.sample.settings.copy(saveBattery = true)))
         assertNull(shadow.nextStartedService)
-        Listen.follow(context, Fake.sample.copy(settings = Fake.sample.settings.copy(instant = true)))
+        Listen.follow(context, Fake.sample)
         assertEquals(Listen::class.java.name, shadow.nextStartedService.component!!.className)
-        Listen.follow(context, Fake.sample.copy(settings = Fake.sample.settings.copy(instant = true, notifications = false)))
+        Listen.follow(context, Fake.sample.copy(settings = Fake.sample.settings.copy(notifications = false)))
         assertNull(shadow.nextStartedService)
     }
 

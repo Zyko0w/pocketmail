@@ -63,14 +63,34 @@ class DeviceTest {
     @Suppress("DEPRECATION")
     @Test fun notificationsImmediates() {
         val app = context.applicationContext as App
-        val config = Config(listOf(Account("x")), Settings(instant = true))
+        val config = Config(listOf(Account("x")), Settings())
         val manager = context.getSystemService(android.app.ActivityManager::class.java)
         fun running() = manager.getRunningServices(50).any { it.service.className == Listen::class.java.name && it.foreground }
         ui.setContent { PocketTheme("light") { Welcome(app.state) } }
         ui.waitForIdle()
         Listen.follow(context, config)
         ui.waitUntil(15_000) { app.listening && running() }
-        Listen.follow(context, config.copy(settings = Settings()))
+        // Notification masquée dans les réglages d'Android, comme le ferait l'utilisateur : le service continue.
+        val robot = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun find(n: android.view.accessibility.AccessibilityNodeInfo?): android.view.accessibility.AccessibilityNodeInfo? =
+            if (n == null || n.isCheckable) n else (0 until n.childCount).firstNotNullOfOrNull { find(n.getChild(it)) }
+        fun until(what: String, ok: () -> Boolean) {
+            val end = System.currentTimeMillis() + 30_000
+            while (!ok()) { assertTrue(what, System.currentTimeMillis() < end); Thread.sleep(500) }
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) robot.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        assertFalse(Listen.hidden(context))
+        context.startActivity(Listen.hiding(context))
+        until("interrupteur introuvable") {
+            var n = robot.rootInActiveWindow?.takeIf { it.packageName == "com.android.settings" }?.let(::find)
+            while (n != null && !n.isClickable) n = n.parent
+            n?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK) == true
+        }
+        until("notification toujours active") { Listen.hidden(context) }
+        Thread.sleep(3000)
+        assertTrue("service arrêté", app.listening && running())
+        robot.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+        Listen.follow(context, config.copy(settings = Settings(saveBattery = true)))
         ui.waitUntil(15_000) { !app.listening && !running() }
     }
 }

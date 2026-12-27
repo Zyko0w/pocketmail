@@ -2,6 +2,11 @@
 
 La section de la version courante est affichée dans l'application au moment de la mise à jour.
 
+## 0.3.2
+
+- Téléphone : notifications immédiates pour tous. L'option « Économiser la batterie » revient à une relève toutes les 15 minutes.
+- Téléphone : la notification permanente peut être masquée.
+
 ## 0.3.1
 
 - Audit de sécurité : sept défauts corrigés. Un mail piégé pouvait figer ou fermer l'application.

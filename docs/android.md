@@ -18,7 +18,9 @@ Les comptes Google et Microsoft connectés par le navigateur demandent une nouve
 
 ## Différences avec le PC
 
-- Relève toutes les 15 minutes environ quand l'application est fermée (Android peut espacer davantage), immédiate quand elle est ouverte. L'option **Notifications immédiates** (Réglages) garde les connexions ouvertes : Android affiche alors une notification discrète en permanence. Acceptez la demande sur la batterie, sinon le téléphone coupe le réseau quand il reste immobile. Certaines marques (Xiaomi, Huawei, Oppo…) ont en plus leur propre réglage de démarrage automatique.
+- **Notifications immédiates**, application fermée : le téléphone garde les connexions ouvertes. Acceptez la demande sur la batterie, sinon il coupe le réseau quand il reste immobile. Certaines marques (Xiaomi, Huawei, Oppo…) ont en plus leur propre réglage de démarrage automatique.
+- **Notification permanente** : Android l'impose pendant ce temps. Pour la masquer : son bouton *Masquer*, ou Réglages → Masquer la notification permanente. Les mails continuent d'arriver.
+- **Économiser la batterie** (Réglages) : relève toutes les 15 minutes environ, sans notification permanente.
 - **Widget** des derniers mails non lus : Réglages → Ajouter le widget à l'accueil. Expéditeurs et objets sont alors visibles sur l'écran d'accueil.
 - « Me le rappeler plus tard » fonctionne ; application fermée, le mail revient à la relève suivante. L'envoi programmé aussi, avec un retard possible de 15 minutes environ.
 - Les règles, les étiquettes et l'accès des IA se configurent sur PC. Les règles importées s'appliquent aussi pendant la relève du téléphone.
