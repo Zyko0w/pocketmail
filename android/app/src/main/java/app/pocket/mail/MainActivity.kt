@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
+    override fun onRequestPermissionsResult(code: Int, names: Array<String>, results: IntArray) {
         super.onRequestPermissionsResult(code, names, results)
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) battery()
     }
