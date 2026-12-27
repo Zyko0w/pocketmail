@@ -28,6 +28,7 @@ pub mod service;
 pub mod store;
 pub mod tidy;
 pub mod tls;
+pub mod updates;
 pub mod watch;
 
 pub use error::{Error, Result};

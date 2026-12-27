@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Pocket Mail",
-  "version": "0.1.0",
   "identifier": "app.pocket.mail",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -41,5 +40,6 @@
     "shortDescription": "Client mail léger, avec tri par IA",
     "copyright": "Nans",
     "windows": { "nsis": { "languages": ["French"], "installMode": "currentUser", "installerHooks": "installer/hooks.nsh" } }
-  }
+  },
+  "plugins": { "updater": { "pubkey": "", "endpoints": [], "windows": { "installMode": "passive" } } }
 }

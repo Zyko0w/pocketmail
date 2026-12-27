@@ -15,7 +15,7 @@ export interface Settings {
   notifications: boolean, closeToTray: boolean, googleClientId: string, microsoftClientId: string
   mcp: { enabled: boolean, organize: boolean, send: 'off' | 'drafts' | 'send', hiddenAccounts: string[] }
   tags: Tag[], templates: Template[], favorites: Source[], watched: Source[]
-  keepDays: number, keepMb: number, cleanLinks: boolean, sidebarWidth: number, listWidth: number
+  keepDays: number, keepMb: number, cleanLinks: boolean, checkUpdates: boolean, sidebarWidth: number, listWidth: number
 }
 export interface Tag { id: string, name: string, color: string }
 export interface Template { id: string, name: string, subject: string, html: string }
@@ -154,5 +154,7 @@ export const api = {
   verifyContactKey: (email: string, scheme: Scheme, on: boolean) => invoke('verify_contact_key', { email, scheme, on }),
   removeContactKey: (email: string, scheme: Scheme) => invoke('remove_contact_key', { email, scheme }),
   possible: (from: string, to: string[]) => invoke<Possible>('possible', { from, to }),
+  checkUpdate: () => invoke<{ version: string, notes: string } | null>('check_update'),
+  installUpdate: () => invoke('install_update'),
   openUrl: (url: string) => invoke('open_url', { url })
 }

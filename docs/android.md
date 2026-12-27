@@ -25,7 +25,7 @@ Les comptes Google et Microsoft connectés par le navigateur demandent une nouve
 
 ## Mettre à jour
 
-Installez la nouvelle version par-dessus l'ancienne. Android l'accepte seulement si les deux sont signées avec **la même clé**. Pour que GitHub signe avec la vôtre, ajoutez deux secrets au dépôt (Settings → Secrets and variables → Actions) :
+L'application propose les nouvelles versions à l'ouverture. À la main : installez la nouvelle version par-dessus l'ancienne. Android l'accepte seulement si les deux sont signées avec **la même clé**. Pour que GitHub signe avec la vôtre, ajoutez deux secrets au dépôt (Settings → Secrets and variables → Actions) :
 
 - `POCKETMAIL_KEYSTORE_BASE64` : le contenu de `pocketmail.jks` en base64
   (PowerShell : `[Convert]::ToBase64String([IO.File]::ReadAllBytes("pocketmail.jks")) | Set-Clipboard`) ;

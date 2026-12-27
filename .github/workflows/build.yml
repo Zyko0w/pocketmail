@@ -69,21 +69,34 @@ jobs:
         working-directory: windows
       - run: cargo clippy -p pocketmail --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
-      - run: npx tauri build -- --locked
+      # Avec la clé de signature, Tauri produit aussi le fichier `.sig` des mises à jour.
+      - name: Installateur
+        shell: bash
         working-directory: windows
+        run: |
+          extra=()
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then extra=(--config '{"bundle":{"createUpdaterArtifacts":true}}'); else unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD; fi
+          npx tauri build "${extra[@]}" -- --locked
         # Inscription chez Google et Microsoft (voir docs/connexion-google.md).
         env:
           POCKETMAIL_GOOGLE_ID: ${{ secrets.POCKETMAIL_GOOGLE_ID }}
           POCKETMAIL_GOOGLE_SECRET: ${{ secrets.POCKETMAIL_GOOGLE_SECRET }}
           POCKETMAIL_MICROSOFT_ID: ${{ secrets.POCKETMAIL_MICROSOFT_ID }}
+          POCKETMAIL_UPDATE_PUBKEY: ${{ vars.POCKETMAIL_UPDATE_PUBKEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PocketMail-Windows
-          path: target/release/bundle/nsis/*.exe
+          path: |
+            target/release/bundle/nsis/*.exe
+            target/release/bundle/nsis/*.sig
           if-no-files-found: error
 
   android:
     runs-on: ubuntu-24.04
+    outputs:
+      signed: ${{ steps.apk.outputs.signed }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -110,6 +123,7 @@ jobs:
           POCKETMAIL_LIVE=1 ./gradlew :app:testDebugUnitTest :app:lintDebug
       # Clé de signature : secrets POCKETMAIL_KEYSTORE_BASE64 et POCKETMAIL_KEYSTORE_PASSWORD (voir docs/android.md).
       - name: APK
+        id: apk
         working-directory: android
         env:
           KEYSTORE: ${{ secrets.POCKETMAIL_KEYSTORE_BASE64 }}
@@ -121,6 +135,7 @@ jobs:
           if [ -n "$KEYSTORE" ]; then
             base64 -d <<< "$KEYSTORE" > "$RUNNER_TEMP/release.jks"
             export POCKETMAIL_KEYSTORE="$RUNNER_TEMP/release.jks"
+            echo "signed=true" >> "$GITHUB_OUTPUT"
           fi
           ./gradlew :app:assembleRelease
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/PocketMail.apk"
@@ -152,3 +167,24 @@ jobs:
         with:
           name: captures-android
           path: android/build/smoke
+
+  # Nouveau numéro de version sur `main` : publication dans les Releases (voir docs/publier.md).
+  publier:
+    needs: [check, windows, android]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    # Seule étape qui peut écrire dans le dépôt.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: PocketMail-*
+          path: recu
+      - run: .github/publier.sh recu
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_APK: ${{ needs.android.outputs.signed }}

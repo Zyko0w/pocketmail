@@ -5,6 +5,7 @@ mod desktop;
 mod files;
 mod notify;
 mod outbox;
+mod updates;
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -67,6 +68,7 @@ fn main() {
         ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             files::clear_opened();
             app.manage(Arc::new(open_service()?.with_store(store_path())));

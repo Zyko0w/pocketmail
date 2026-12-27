@@ -80,7 +80,11 @@ fun SettingsScreen(s: State) = Column(Modifier.fillMaxSize().systemBarsPadding()
             for (r in s.config.rules) Toggle(r.name, r.enabled) { on -> s.rules(s.config.rules.map { if (it.id == r.id) it.copy(enabled = on) else it }) }
             Help("Les règles se créent sur PC et arrivent ici avec l’import.", Modifier.padding(16.dp, 4.dp, 16.dp, 14.dp))
         }
-        Help("Pocket Mail 0.1.0.${if (v.keepDays == 0) " Aucun mail n’est enregistré sur ce téléphone." else ""}")
+        Panel("Mises à jour") {
+            Toggle("Chercher les nouvelles versions", v.checkUpdates, "À l’ouverture, sur GitHub. Rien ne s’installe sans votre accord.") { on -> s.settings { it.copy(checkUpdates = on) } }
+            Box(Modifier.padding(16.dp, 0.dp, 16.dp, 14.dp)) { val context = LocalContext.current; Btn("Chercher maintenant", Modifier.fillMaxWidth(), Kind.Ghost) { s.offerUpdate(context, asked = true) } }
+        }
+        Help("Pocket Mail ${BuildConfig.VERSION_NAME}.${if (v.keepDays == 0) " Aucun mail n’est enregistré sur ce téléphone." else ""}")
     }
 }
 

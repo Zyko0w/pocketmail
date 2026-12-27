@@ -773,5 +773,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         verify_contact_key,
         remove_contact_key,
         possible,
+        crate::updates::check_update,
+        crate::updates::install_update,
     ]
 }

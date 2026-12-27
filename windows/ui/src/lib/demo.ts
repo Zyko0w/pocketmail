@@ -14,7 +14,7 @@ const settings: Settings = {
   mcp: { enabled: true, organize: true, send: 'drafts', hiddenAccounts: [] },
   tags: [['$label1', 'Important', '#e5484d'], ['$label2', 'Travail', '#e08a1e'], ['$label3', 'Personnel', '#1f9d61'], ['$label4', 'À faire', '#2b8fd0'], ['$label5', 'Plus tard', '#b04fd1']].map(([id, name, color]) => ({ id, name, color }) as Tag),
   templates: [{ id: 't', name: 'Accusé de réception', subject: 'Bien reçu', html: '<p>Bonjour,</p><p>Bien reçu, je reviens vers vous.</p>' }],
-  favorites: [{ account: 'b', folder: 'Factures' }], watched: [], keepDays: 7, keepMb: 200, cleanLinks: true, sidebarWidth: 240, listWidth: 400
+  favorites: [{ account: 'b', folder: 'Factures' }], watched: [], keepDays: 7, keepMb: 200, cleanLinks: true, checkUpdates: true, sidebarWidth: 240, listWidth: 400
 }
 const ownKeys: OwnKey[] = []
 let later: Later[] = [{ id: 'l1', kind: 'send', account: 'b', folder: 'Drafts', messageId: 'x', at: Date.now() / 1000 + 86_400, title: 'Relance devis' }]
@@ -66,6 +66,7 @@ export function installDemo (): void {
     own_keys: () => ownKeys, contact_keys: () => [{ email: 'lea@client.fr', scheme: 'pgp', fingerprint: 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678', issuer: 'Léa Robin', expires: null, verified: true }, { email: 'hugo@studio-nord.fr', scheme: 'smime', fingerprint: '99AA'.repeat(16), issuer: 'Certigna', expires: 1_830_000_000, verified: false }],
     create_key: ({ email }: { email: string }) => { const k: OwnKey = { email, scheme: 'pgp', fingerprint: '0F1E2D3C4B5A69788796A5B4C3D2E1F000112233', issuer: 'Camille', expires: null }; ownKeys.push(k); return k },
     possible: ({ from, to }: { from: string, to: string[] }) => { const missing = to.filter((e) => e !== 'lea@client.fr'); const sign = ownKeys.some((k) => k.email === from); return { sign, encrypt: sign && to.length > 0 && !missing.length, missing: sign ? missing : [] } },
+    check_update: () => location.search.includes('maj') ? { version: '9.9.9', notes: '- Nouveauté' } : null,
     store_usage: () => 38_400_000, try_rule: () => rows.slice(0, 3), run_rules: () => ({ moved: 2, problems: [] }), unsubscribe: () => ({ type: 'done' }),
     preview: async () => await (await fetch('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==')).arrayBuffer(),
     senders: () => lines.map(([name, email, , a], i) => ({ from: { name, email }, count: 412 - i * 47, unread: 300 - i * 30, size: 90_000_000 - i * 9_000_000, last: Date.now() / 1000 - i * 90_000, isList: i % 2 === 0, sample: { account: a, folder: 'INBOX', uid: 240 - i }, messages: [] })),

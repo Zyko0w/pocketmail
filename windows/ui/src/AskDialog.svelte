@@ -21,6 +21,7 @@
 <style>
   dialog { width: min(420px, calc(100% - 32px)); }
   form { display: grid; gap: 12px; padding: 22px; }
+  p { max-height: 50vh; overflow-y: auto; white-space: pre-line; }
   h2 { font-size: 16px; font-weight: 650; }
   footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 </style>

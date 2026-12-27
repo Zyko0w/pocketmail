@@ -50,8 +50,9 @@
 <section class="card">
   <h2>Windows</h2>
   <div class="row"><span><b>Client mail par défaut</b><span class="help">Les adresses cliquées sur le web ouvrent un nouveau message ici.</span></span><button type="button" class="btn sm ghost" onclick={() => store.run(() => api.defaultApps())}>Choisir…</button></div>
+  <Toggle title="Chercher les mises à jour" help="Au démarrage, sur GitHub. Rien ne s’installe sans votre accord." checked={s.checkUpdates} onchange={(checkUpdates) => set({ checkUpdates })} />
   <Toggle title="Notifications" checked={s.notifications} onchange={(notifications) => set({ notifications })} />
   <Toggle title="Rester près de l’horloge à la fermeture" help="Continue de recevoir les mails, interface déchargée de la mémoire." checked={s.closeToTray} onchange={(closeToTray) => set({ closeToTray })} />
   <Toggle title="Démarrer avec Windows" checked={store.autostart} onchange={(on) => store.run(async () => { await api.setAutostart(on); store.autostart = on })} />
 </section>
-<p class="help">Pocket Mail {store.version}. {s.keepDays ? '' : 'Aucun mail n’est enregistré sur ce PC.'}</p>
+<p class="help">Pocket Mail {store.version}. <button type="button" class="btn sm ghost" onclick={() => store.offerUpdate(true)}>Chercher une mise à jour</button> {s.keepDays ? '' : 'Aucun mail n’est enregistré sur ce PC.'}</p>

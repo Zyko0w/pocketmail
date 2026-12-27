@@ -158,6 +158,8 @@ pub struct Settings {
     pub keep_mb: u32,
     /// Retire les paramètres de pistage des liens ouverts.
     pub clean_links: bool,
+    /// Cherche une nouvelle version sur GitHub au démarrage.
+    pub check_updates: bool,
     pub sidebar_width: u32,
     pub list_width: u32,
 }
@@ -185,6 +187,7 @@ impl Default for Settings {
             keep_days: 7,
             keep_mb: 200,
             clean_links: true,
+            check_updates: true,
             sidebar_width: 240,
             list_width: 400,
         }

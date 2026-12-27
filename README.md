@@ -1,22 +1,60 @@
-# Pocket Mail
+<p align="center">
+  <img src="docs/images/logo.png" width="112" alt="Logo Pocket Mail">
+</p>
 
-Client mail pour Windows et Android, léger et rapide, avec un cœur commun en Rust. Toutes vos boîtes au même endroit, **sans entasser vos mails sur l’appareil**.
+<h1 align="center">Pocket Mail</h1>
 
-- **Gmail, Outlook, Yahoo, iCloud, Orange, Free, SFR…** et toute boîte IMAP. Serveurs trouvés automatiquement.
-- **Jamais des gigas de mails** : ils restent sur le serveur. Seuls les derniers sont gardés sur l’appareil, chiffrés, pour les relire tout de suite et sans réseau ; ils s’effacent d’eux-mêmes (7 jours et 200 Mo par défaut, réglable jusqu’à « jamais »).
-- **Boîte unifiée**, conversations, recherche (`de:zoe avec:pj est:non-lu`, expressions régulières), étiquettes, règles de tri, brouillons sur le serveur, annulation d'envoi, notifications, zone de notification.
-- **Votre temps** : « me le rappeler plus tard », envoi programmé, annulation d'un archivage ou d'une suppression.
-- **Ménage** : qui remplit votre boîte, désabonnement en un clic, suppression groupée.
-- **IA** : serveur MCP intégré pour que Claude (ou une autre IA) trie vos mails, avec des permissions que vous choisissez. Désactivé par défaut.
-- **Changer d’appareil** : un fichier chiffré à importer, que l’application peut vous envoyer par mail.
-- **Chiffrement** : [OpenPGP et S/MIME](docs/chiffrement.md), avec échange de clés automatique.
-- **Vie privée** : images distantes bloquées, mails affichés sans aucun script, alerte sur les liens trompeurs, les expéditeurs usurpés et ceux qui imitent un contact, liens débarrassés du pistage. Aucune télémétrie.
+<p align="center">
+  Client mail pour Windows et Android. Toutes vos boîtes au même endroit,<br>
+  sans entasser vos mails sur l'appareil. Rapide, privé, sans télémétrie.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Zyko0w/pocketmail/releases/latest"><b>⬇️ Télécharger la dernière version</b></a>
+</p>
+
+<p align="center">
+  <img alt="Version" src="https://img.shields.io/github/v/release/Zyko0w/pocketmail?label=version&color=2F6AF5">
+  <img alt="Windows 10 et 11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6">
+  <img alt="Android 8 ou plus" src="https://img.shields.io/badge/Android-8%2B-3DDC84?logo=android&logoColor=white">
+  <img alt="Cœur en Rust" src="https://img.shields.io/badge/c%C5%93ur-Rust-000000?logo=rust&logoColor=white">
+</p>
+
+<p align="center">
+  <img src="docs/images/pc.png" width="820" alt="Pocket Mail sur Windows : boîte unifiée, lecture et conversation">
+</p>
+<p align="center">
+  <img src="docs/images/telephone.png" width="820" alt="Pocket Mail sur Android : liste, dossiers, conversation et rédaction chiffrée">
+</p>
+
+## Pourquoi Pocket Mail
+
+- **Jamais des gigas de mails.** Ils restent sur le serveur. Seuls les derniers sont gardés, chiffrés, pour être relus tout de suite et sans réseau. Ils s'effacent d'eux-mêmes : 7 jours et 200 Mo par défaut, réglable jusqu'à « jamais ».
+- **Léger.** Un cœur en Rust et le moteur web déjà présent dans Windows, sans navigateur embarqué.
+- **Privé.** Images distantes bloquées, liens débarrassés du pistage, aucune télémétrie.
+
+## Fonctionnalités
+
+| | |
+| --- | --- |
+| 📬 **Boîtes** | Gmail, Outlook, Yahoo, iCloud, Orange, Free, SFR et toute boîte IMAP. Boîte unifiée, alias, dossiers favoris, conversations avec vos réponses. |
+| ⏰ **Temps** | « Me le rappeler plus tard », envoi programmé, envoi annulable, retour en arrière après un archivage ou une suppression. |
+| 🧹 **Ménage** | Qui remplit votre boîte, désabonnement en un clic, suppression groupée, règles de tri avec essai à blanc. |
+| 🔍 **Recherche** | Dans tous les dossiers : `de:zoe avec:pj est:non-lu`, étiquettes, expressions régulières. |
+| 🔐 **Chiffrement** | [OpenPGP et S/MIME](docs/chiffrement.md), clés échangées automatiquement, signatures vérifiées. |
+| 🛡️ **Protection** | Alerte sur les liens trompeurs, les expéditeurs usurpés et ceux qui imitent un contact. |
+| 🤖 **IA** | [Serveur MCP](docs/ia-mcp.md) : Claude ou une autre IA trie vos mails, avec les permissions que vous choisissez. Désactivé par défaut. |
+| 📱 **Deux appareils** | Un fichier chiffré transporte comptes, règles et clés du PC au téléphone. |
+
+La liste complète, face à Betterbird et Thunderbird : [comparaison](docs/betterbird.md).
 
 ## Installer
 
-Onglet **Actions** du dépôt → dernier *Build* réussi → `PocketMail-Windows` ou `PocketMail-Android`.
+**Windows 10 ou 11.** Lancez le fichier `.exe` de la [dernière version](https://github.com/Zyko0w/pocketmail/releases/latest). L'installateur n'a pas de certificat Microsoft : si SmartScreen s'affiche, choisissez **Informations complémentaires**, puis **Exécuter quand même**.
 
-L'installateur Windows n'est pas signé : Windows affiche « Éditeur inconnu ». Pour le téléphone, voir [Android](docs/android.md).
+**Android 8 ou plus.** Ouvrez le fichier `.apk` sur le téléphone et autorisez l'installation. Détails : [Android](docs/android.md).
+
+Les versions suivantes sont proposées dans l'application, et ne s'installent qu'avec votre accord.
 
 ## Connecter un compte
 
@@ -27,13 +65,21 @@ L'installateur Windows n'est pas signé : Windows affiche « Éditeur inconnu »
 | Yahoo, iCloud | Mot de passe d'application |
 | Autres | Mot de passe habituel |
 
-Pièces jointes : 25 Mo au total par message envoyé, parfois moins selon le fournisseur ; aucune limite propre à Pocket Mail en réception.
+Envoi : 25 Mo de pièces jointes par message, parfois moins selon le fournisseur.
 
-## Raccourcis
+## Raccourcis clavier
 
-Clic droit sur un mail ou un dossier (appui long sur Android) : toutes ses actions.
+| Touche | Action | Touche | Action |
+| --- | --- | --- | --- |
+| `J` `K` | parcourir | `R` `A` `F` | répondre, à tous, transférer |
+| `E` | archiver | `C` | écrire |
+| `Suppr` | supprimer | `Ctrl Entrée` | envoyer |
+| `M` | déplacer | `/` | rechercher |
+| `H` | me le rappeler | `Ctrl K` | aller à |
+| `S` `U` | suivre, lu ou non lu | `Ctrl A` | tout sélectionner |
+| `!` | indésirable | `Ctrl P` | imprimer |
 
-`Ctrl K` aller à · `Ctrl A` tout sélectionner · `J`/`K` parcourir · `E` archiver · `M` déplacer · `H` plus tard · `Ctrl P` imprimer · `Suppr` supprimer · `S` suivre · `U` lu/non lu · `!` indésirable · `R` répondre · `A` à tous · `F` transférer · `C` écrire · `Ctrl Entrée` envoyer · `/` rechercher
+Clic droit (appui long sur Android) sur un mail ou un dossier : toutes ses actions.
 
 ## Développer
 
@@ -54,11 +100,13 @@ cargo test -p pocketmail-core                  # depuis la racine
 cd android && ./gradlew :app:assembleRelease   # APK (SDK et NDK Android requis)
 ```
 
-Le cœur ne dépend d'aucune interface. Tests contre un vrai serveur IMAP, sous Linux :
+Tests contre un vrai serveur IMAP, GnuPG et OpenSSL, sous Linux :
 
 ```sh
 sudo core/tests/dovecot.sh start /var/tmp/dovecot
-POCKETMAIL_LIVE=1 cargo test -p pocketmail-core --test live
+POCKETMAIL_LIVE=1 cargo test -p pocketmail-core
 ```
 
-Voir aussi : [Android](docs/android.md) · [Chiffrement](docs/chiffrement.md) · [IA et MCP](docs/ia-mcp.md) · [Sécurité](docs/securite.md) · [Comparaison avec Betterbird](docs/betterbird.md)
+## Documentation
+
+[Android](docs/android.md) · [Chiffrement](docs/chiffrement.md) · [Sécurité](docs/securite.md) · [IA et MCP](docs/ia-mcp.md) · [Connexion Google](docs/connexion-google.md) · [Connexion Microsoft](docs/connexion-microsoft.md) · [Publier une version](docs/publier.md) · [Nouveautés](NOUVEAUTES.md)

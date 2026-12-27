@@ -13,6 +13,9 @@ val keystore: String? = System.getenv("POCKETMAIL_KEYSTORE")
 val verifier = Regex("name = \"rustls-platform-verifier-android\"\\nversion = \"([^\"]+)\"")
     .find(rootDir.resolveSibling("Cargo.lock").readText())!!.groupValues[1]
 
+/** Un seul numéro de version pour tout le projet : celui de Cargo.toml. */
+val release = Regex("(?m)^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"").find(rootDir.resolveSibling("Cargo.toml").readText())!!.groupValues.drop(1).map { it.toInt() }
+
 android {
     namespace = "app.pocket.mail"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -20,8 +23,8 @@ android {
         applicationId = "app.pocket.mail"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = release[0] * 1_000_000 + release[1] * 1_000 + release[2]
+        versionName = release.joinToString(".")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += abis }
     }
@@ -42,7 +45,7 @@ android {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
     androidResources { localeFilters += "fr" }
     packaging { resources.excludes += listOf("META-INF/**", "kotlin/**", "DebugProbesKt.bin") }
     sourceSets["main"].jniLibs.directories.add(jni.get().asFile.path)

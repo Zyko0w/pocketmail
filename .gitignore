@@ -4,3 +4,4 @@ windows/ui/dist/
 windows/src-tauri/gen/
 *.pocketmail
 .kotlin/
+.vite/

@@ -321,6 +321,8 @@ impl Bridge {
                 reply(s.run_due().await)
             }
             "unsubscribe" => reply(s.unsubscribe(&arg(&v, "message")?).await?),
+            "check_update" => reply(s.check_update(&arg::<String>(&v, "current")?).await?),
+            "download_update" => Ok(Reply::Bytes(s.download_update(&arg(&v, "package")?).await?)),
             "clean_url" => reply(privacy::clean_url(&arg::<String>(&v, "url")?)),
             "store_usage" => reply(s.store_usage()),
             "clear_store" => {

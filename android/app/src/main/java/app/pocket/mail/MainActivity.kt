@@ -55,7 +55,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(saved)
         enableEdgeToEdge()
         if (!app.state.ready) app.state.reload()
-        if (saved == null) mailto(intent)
+        if (saved == null) {
+            mailto(intent)
+            app.scope.launchWhenReady(app.state) { app.state.offerUpdate(app) }
+        }
         setContent {
             val s = app.state
             val theme = s.config.settings.theme

@@ -80,7 +80,7 @@ fn unreachable(e: &Error) -> bool {
 pub struct MailService {
     pub config: ConfigStore,
     pub(crate) secrets: Arc<dyn SecretStore>,
-    http: reqwest::Client,
+    pub(crate) http: reqwest::Client,
     live: Mutex<HashMap<String, Arc<Live>>>,
     folders: Mutex<Folders>,
     bodies: Mutex<Weighted<MsgRef, Arc<Loaded>>>,

@@ -110,6 +110,8 @@ class Store {
       last = Date.now()
     }, 20_000)
     setInterval(() => this.accounts.forEach((a) => this.loadFolders(a.id)), 180_000)
+    setTimeout(() => void this.offerUpdate(), 5_000)
+    setInterval(() => void this.offerUpdate(), 6 * 3_600_000)
   }
 
   async reload (): Promise<void> {
@@ -134,6 +136,24 @@ class Store {
     } catch (e) {
       this.status.set(id, { online: false, code: (e as Failure).code ?? null, message: errorText(e) })
     }
+  }
+
+  // ---- Mises à jour ----
+
+  /** Propose une nouvelle version ; rien ne s'installe sans accord. */
+  async offerUpdate (asked = false): Promise<void> {
+    if (!asked && !this.settings?.checkUpdates) return
+    let found: { version: string, notes: string } | null = null
+    try { found = await api.checkUpdate() } catch (e) { if (asked) this.toast(errorText(e), { bad: true }); return }
+    if (!found) { if (asked) this.toast('Pocket Mail est à jour'); return }
+    this.toast(`Pocket Mail ${found.version} est disponible`, { ms: 60_000, action: { label: 'Mettre à jour', run: () => void this.update(found.version, found.notes) } })
+  }
+
+  async update (version: string, notes: string): Promise<void> {
+    if (this.composes.length) { this.toast('Envoyez ou fermez d’abord vos messages en cours.', { bad: true }); return }
+    if (await this.ask({ title: `Installer la version ${version} ?`, text: `${notes}\n\nPocket Mail se ferme quelques secondes, puis se relance.`, ok: 'Installer' }) === null) return
+    this.toast('Téléchargement de la mise à jour…', { ms: 60_000 })
+    await this.run(() => api.installUpdate())
   }
 
   // ---- Notifications ----

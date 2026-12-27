@@ -424,5 +424,10 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
     }
 }
 
+/** Travail facultatif : son échec est confié à `onError`, qui peut l'ignorer. */
+fun CoroutineScope.launchQuietly(onError: (String) -> Unit, f: suspend () -> Unit): Job = launch {
+    try { f() } catch (e: CancellationException) { throw e } catch (e: Exception) { onError(e.message ?: "Erreur inconnue") }
+}
+
 /** Attend le premier chargement des comptes (ouverture depuis un lien « mailto: »). */
 fun CoroutineScope.launchWhenReady(s: State, f: () -> Unit): Job = launch { snapshotFlow { s.ready }.first { it }; f() }

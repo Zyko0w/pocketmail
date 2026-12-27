@@ -20,11 +20,11 @@ Leur poids vient surtout du moteur Firefox complet et de la copie locale des mai
 | Ménage par expéditeur, désabonnement direct | ✅ |
 | Liens sans pistage, alerte sur l'imitation d'un contact | ✅ |
 | Chiffrement et signature OpenPGP et S/MIME, échange de clés automatique | ✅ sans recherche dans les messages chiffrés |
+| Mises à jour proposées dans l'application, PC et téléphone | ✅ |
 | Tri par IA (MCP), export chiffré des comptes | ✅ |
 | Agenda, carnet d'adresses synchronisé, flux RSS, groupes de discussion | ❌ |
 | POP3, protocole Exchange | ❌ |
 | Extensions, onglets, tri par colonne | ❌ |
-| Mises à jour automatiques | ❌ |
 | Indésirables | filtre du serveur, pas de filtre local entraînable |
 
 Les règles s'exécutent sur la boîte de réception. Règles, rappels et envois programmés demandent que l'application tourne, au moins près de l'horloge ; les échéances manquées sont traitées au démarrage.
