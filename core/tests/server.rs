@@ -133,6 +133,8 @@ struct Inbox {
     sent: AtomicU32,
     /// Contenu du dernier message de la boîte, si ce n'est pas le message ordinaire.
     mail: Mutex<Option<String>>,
+    /// En-têtes annoncés pour ce message, s'ils diffèrent de son contenu.
+    head: Mutex<Option<String>>,
     /// Dernier message remis au serveur d'envoi, commandes comprises.
     posted: Mutex<String>,
     /// Drapeaux posés.
@@ -212,6 +214,10 @@ async fn talk(s: TcpStream, inbox: Arc<Inbox>) {
                     let mail = own.unwrap_or_else(|| format!(
                         "From: zoe@x.fr\r\nSubject: n{uid}\r\nMessage-ID: <{uid}@x>\r\n\r\nSalut\r\n"
                     ));
+                    let lie = inbox.head.lock().unwrap().clone();
+                    let mail = lie
+                        .filter(|_| uid == last && what.contains("HEADER.FIELDS"))
+                        .unwrap_or(mail);
                     let name = if what.contains("HEADER.FIELDS") {
                         "BODY[HEADER.FIELDS (FROM)]"
                     } else {
@@ -381,6 +387,52 @@ async fn mail_received_while_closed_is_sorted_at_startup() {
     account.enabled = true;
     s.update_account(account).unwrap();
     assert!(announced(s).await.is_empty());
+}
+
+/// Serveur malveillant : la liste annonce le message d'une personne connue, son contenu est signé
+/// par quelqu'un d'autre. Ni l'expéditeur affiché ni la clé retenue ne doivent suivre la liste.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_signature_is_never_shown_under_another_name() {
+    use pocketmail_core::crypto::{self, Lock, pgp};
+    let thief = "voleur@pirate.fr";
+    let key = pgp::secret(&pgp::generate("Voleur", thief).unwrap()).unwrap();
+    let plain = format!(
+        "From: Voleur <{thief}>\r\nTo: a@x.fr\r\nSubject: Virement\r\nContent-Type: text/plain\r\n\r\nNouvel IBAN\r\n"
+    );
+    let lock = Lock::Pgp {
+        me: &key,
+        to: vec![],
+    };
+    let mut raw = crypto::autocrypt_header(thief, &key.to_public_key()).unwrap();
+    raw.extend(crypto::protect(plain.as_bytes(), Protect::Sign, &lock, "n").unwrap());
+
+    let inbox = Arc::new(Inbox::default());
+    inbox.validity.store(1, SeqCst);
+    inbox.last.store(3, SeqCst);
+    *inbox.mail.lock().unwrap() = Some(String::from_utf8(raw).unwrap());
+    *inbox.head.lock().unwrap() =
+        Some("From: Le patron <patron@x.fr>\r\nSubject: Virement\r\n\r\n".into());
+    let (s, _dir) = open(&inbox, serde_json::json!([])).await;
+    let at = MsgRef {
+        account: "a".into(),
+        folder: "INBOX".into(),
+        uid: 3,
+    };
+    assert_eq!(s.row(&at).await.unwrap().from.email, "patron@x.fr");
+    let view = s.message(&at, false).await.unwrap();
+    let seal = view.security.clone().unwrap();
+    assert_eq!(seal.signer, [thief]);
+    assert_ne!(seal.trust, Trust::Invalid);
+    assert_eq!(
+        view.row.from.email, thief,
+        "signature affichée sous un autre nom"
+    );
+    let _ = s.accept_key(&at).await;
+    let keys = s.config.get().keys;
+    assert!(
+        !keys.iter().any(|k| k.email == "patron@x.fr"),
+        "clé du voleur rangée sous le nom du patron"
+    );
 }
 
 fn inbox_source() -> Source {

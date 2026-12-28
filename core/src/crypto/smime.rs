@@ -958,6 +958,9 @@ pub fn verify(der: &[u8], data: Option<&[u8]>) -> Result<(Verdict, Option<Signer
             continue;
         };
         let digest = match &i.signed_attrs {
+            // Une signature porte sur les attributs, ou à défaut sur le texte. Présenter les
+            // attributs d'un vrai message comme un texte ferait valider ce que nul n'a écrit.
+            None if SetOfVec::<Attribute>::from_der(content).is_ok() => continue,
             None => sum,
             Some(attrs) => {
                 let get = |o| {

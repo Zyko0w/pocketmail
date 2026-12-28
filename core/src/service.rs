@@ -1516,9 +1516,17 @@ impl MailService {
             } else {
                 r.subject.clone()
             };
+            // L'expéditeur est celui du message lu, le seul comparé à la signature : un serveur
+            // malveillant pourrait en annoncer un autre dans la liste.
+            let from = if view.row.from.email.is_empty() && view.security.is_none() {
+                r.from.clone()
+            } else {
+                view.row.from
+            };
             view.row = Row {
                 has_attachments: view.row.has_attachments,
                 subject,
+                from,
                 ..r
             };
         }

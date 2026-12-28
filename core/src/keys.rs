@@ -255,7 +255,8 @@ impl MailService {
     pub async fn accept_key(&self, m: &MsgRef) -> Result<()> {
         let raw = self.raw(m).await?;
         let none = || Error::NotFound("aucune clé dans ce message".into());
-        let from = self.row(m).await?.from.email.to_lowercase();
+        // Expéditeur du message qui porte la clé, et non celui qu'annonce la liste.
+        let from = crypto::sender(&raw);
         let ring = self.keyring()?;
         let found = match crypto::open(&raw, &ring, &[], &[]) {
             Some(o) => o.found,

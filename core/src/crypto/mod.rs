@@ -206,7 +206,7 @@ fn signed_parts(raw: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     Some((crlf(part), sig.contents().to_vec()))
 }
 
-fn sender(raw: &[u8]) -> String {
+pub(crate) fn sender(raw: &[u8]) -> String {
     MessageParser::default()
         .parse_headers(raw)
         .and_then(|m| m.from()?.first()?.address.as_deref().map(str::to_lowercase))
