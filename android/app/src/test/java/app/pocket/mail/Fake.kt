@@ -36,7 +36,7 @@ class Fake(private var config: Config = sample) : Engine {
                 Sender(Person("SNCF Connect", "info@sncf.fr"), 87, 12, 9_000_000, NOW - 90_000, false, MsgRef("a", "INBOX", 99), listOf(MsgRef("a", "INBOX", 99))),
             ))
             "conversation" -> ok(listOf(rows[0], rows[0].copy(folder = "Sent", uid = 3, messageId = "m9", from = Person("Camille", "camille@gmail.com"), subject = "Maquettes : notre réponse")))
-            "possible" -> ok(if (text.contains("inconnu")) Possible(true, false, listOf("inconnu@x.fr")) else Possible(true, true))
+            "possible" -> ok(if (text.contains("inconnu")) Possible(true, false, missing = listOf("inconnu@x.fr")) else Possible(true, true))
             "own_keys" -> ok(listOf(Key("camille@gmail.com", "pgp", "0F1E2D3C4B5A69788796A5B4C3D2E1F000112233", "Camille")))
             "contact_keys" -> ok(listOf(Key("lea@client.fr", "pgp", "A1B2C3D4E5F60718293A4B5C6D7E8F9012345678", "Léa Robin", verified = true)))
             "cached" -> ok(emptyList<Row>())
