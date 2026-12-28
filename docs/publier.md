@@ -38,6 +38,8 @@ Puis dans le dépôt GitHub, *Settings → Secrets and variables → Actions* :
 
 Seule l'étape de signature voit ces clés. L'empreinte de la clé Android est fixée dans `.github/publier.sh` : une autre clé y bloque la publication.
 
+Le numéro de version est signé avec l'installateur, et l'application le vérifie : pour signer à la main, ajoutez `--app-version` à `tauri signer sign`.
+
 Enfin, *Actions → Build → Run workflow* sur `main` publie la version en attente.
 
 Le dépôt doit être public : les applications y lisent les mises à jour sans compte.

@@ -3,7 +3,10 @@
 //! Seule exception, non configurable : la boucle locale (`127.0.0.1`, `localhost`), utilisée par
 //! des passerelles comme Proton Mail Bridge avec un certificat auto-signé.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use rustls::{
     ClientConfig, DigitallySignedStruct, SignatureScheme,
@@ -104,10 +107,13 @@ pub fn system() -> Result<ClientConfig> {
     ClientConfig::with_platform_verifier().map_err(|e| Error::invalid(e.to_string()))
 }
 
-fn config(host: &str) -> Result<ClientConfig> {
+/// Une seule configuration pour toutes les connexions : elle retient les sessions TLS, et se
+/// reconnecter au même serveur demande alors moins d'échanges.
+fn config(host: &str) -> Result<Arc<ClientConfig>> {
+    static SHARED: OnceLock<Arc<ClientConfig>> = OnceLock::new();
     if is_loopback(host) {
         let provider = Arc::new(provider());
-        return Ok(ClientConfig::builder_with_provider(provider.clone())
+        let config = ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()
             .map_err(|e| Error::Connect {
                 host: host.into(),
@@ -115,12 +121,17 @@ fn config(host: &str) -> Result<ClientConfig> {
             })?
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(LoopbackVerifier(provider)))
-            .with_no_client_auth());
+            .with_no_client_auth();
+        return Ok(Arc::new(config));
     }
-    ClientConfig::with_platform_verifier().map_err(|e| Error::Connect {
+    if let Some(c) = SHARED.get() {
+        return Ok(c.clone());
+    }
+    let new = ClientConfig::with_platform_verifier().map_err(|e| Error::Connect {
         host: host.into(),
         reason: e.to_string(),
-    })
+    })?;
+    Ok(SHARED.get_or_init(|| Arc::new(new)).clone())
 }
 
 async fn handshake(tcp: TcpStream, host: &str) -> Result<BoxStream> {
@@ -129,7 +140,7 @@ async fn handshake(tcp: TcpStream, host: &str) -> Result<BoxStream> {
         reason,
     };
     let name = ServerName::try_from(host.to_string()).map_err(|e| fail(e.to_string()))?;
-    let tls = tokio_rustls::TlsConnector::from(Arc::new(config(host)?))
+    let tls = tokio_rustls::TlsConnector::from(config(host)?)
         .connect(name, tcp)
         .await
         .map_err(|e| fail(e.to_string()))?;
@@ -192,6 +203,17 @@ pub async fn connect_imap(server: &Server) -> Result<BoxStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// L'exception de la boucle locale ne doit jamais passer dans la configuration partagée.
+    #[test]
+    fn real_servers_share_one_verified_configuration() {
+        init();
+        let (Ok(local), Ok(a), Ok(b)) = (config("127.0.0.1"), config("a.fr"), config("b.fr"))
+        else {
+            panic!("configuration TLS");
+        };
+        assert!(Arc::ptr_eq(&a, &b) && !Arc::ptr_eq(&a, &local));
+    }
 
     #[test]
     fn cleartext_is_refused_outside_loopback() {

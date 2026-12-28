@@ -67,9 +67,34 @@ const TOP: usize = 100;
 const AHEAD: usize = 40;
 const MAX_CONTACTS: usize = 2_000;
 
+/// Messages traités par relève ; le reste suit dans la foulée.
+const ARRIVALS: usize = 200;
+
+/// Dernier message connu d'un dossier. Un numéro ne vaut que pour une version du dossier
+/// (`UIDVALIDITY`, 0 si inconnue) : le serveur peut tout renuméroter.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    pub validity: u32,
+    pub uid: u32,
+}
+
+impl Mark {
+    /// Vrai si ce repère désigne encore quelque chose dans le dossier tel qu'il est.
+    fn holds(self, m: &async_imap::types::Mailbox) -> bool {
+        match (self.validity, m.uid_validity.unwrap_or(0)) {
+            // Repère d'une version précédente, sans `UIDVALIDITY` : un numéro trop grand le trahit.
+            (0, _) => m.uid_next.is_none_or(|n| self.uid < n),
+            (_, 0) => true,
+            (known, now) => known == now,
+        }
+    }
+}
+
 /// Résultat d'une relève.
 pub struct Arrivals {
-    pub top: u32,
+    pub top: Mark,
+    /// D'autres messages attendent : rappeler tout de suite avec `top`.
+    pub more: bool,
     /// Messages restés en place.
     pub rows: Vec<Row>,
     /// Règles qui n'ont pas pu s'appliquer.
@@ -92,6 +117,11 @@ pub struct MailService {
     contacts: Mutex<HashMap<String, Vec<Person>>>,
     /// Messages que nous venons de remettre en réception : ni nouveaux, ni à trier.
     placed: Mutex<HashSet<String>>,
+    /// Dernier message relevé de chaque dossier surveillé. Aussi gardé dans la réserve, pour
+    /// trier au démarrage les mails arrivés application fermée.
+    marks: Mutex<HashMap<Source, Mark>>,
+    /// Transferts automatiques déjà partis d'une relève à refaire.
+    forwarded: Mutex<HashSet<(MsgRef, String)>>,
     pub(crate) due: AsyncMutex<()>,
     /// Client sans redirection, pour les adresses venues d'un mail.
     pub(crate) direct: reqwest::Client,
@@ -173,6 +203,8 @@ impl MailService {
             tops: Mutex::default(),
             contacts: Mutex::default(),
             placed: Mutex::default(),
+            marks: Mutex::default(),
+            forwarded: Mutex::default(),
             due: AsyncMutex::default(),
             direct: client(reqwest::redirect::Policy::none())?,
         })
@@ -200,6 +232,10 @@ impl MailService {
     pub fn tidy(&self) {
         if let Some(s) = &self.store {
             s.tidy();
+            // Un dossier calme garde son repère, même jamais réécrit depuis des jours.
+            for (at, mark) in lock(&self.marks).iter() {
+                s.put_json(&at.account, "mark", &at.folder, mark);
+            }
         }
     }
 
@@ -509,6 +545,17 @@ impl MailService {
             account.signature = sanitize::to_text(&account.signature_html);
         }
         let id = account.id.clone();
+        if !account.enabled {
+            // Mis en pause : à sa reprise, les mails reçus entre-temps ne seront pas « nouveaux ».
+            let watched = self.config.get().settings.watched;
+            for s in watched.iter().filter(|s| s.account == id) {
+                self.drop_mark(s);
+            }
+            self.drop_mark(&Source {
+                account: id.clone(),
+                folder: "INBOX".into(),
+            });
+        }
         self.config.update(|c| {
             let a = c
                 .accounts
@@ -555,6 +602,7 @@ impl MailService {
             Ok(())
         })?;
         self.forget(id);
+        lock(&self.marks).retain(|s, _| s.account != id);
         lock(&self.tops).retain(|s, _| s.account != id);
         lock(&self.contacts).remove(id);
         if let Some(s) = &self.store {
@@ -575,6 +623,12 @@ impl MailService {
         }
         if let Some(s) = &self.store {
             s.set_limits(Self::limits(&settings));
+        }
+        // Dossier plus surveillé : s'il l'est de nouveau un jour, son contenu ne sera pas « nouveau ».
+        for s in &self.config.get().settings.watched {
+            if !settings.watched.contains(s) && !s.folder.eq_ignore_ascii_case("INBOX") {
+                self.drop_mark(s);
+            }
         }
         self.config.update(|c| {
             c.settings = settings;
@@ -1461,19 +1515,8 @@ impl MailService {
             .map_err(|_| missing())?;
         let p = mime::section(&path);
         let mut lease = self.lease(&m.account, Some(&m.folder)).await?;
-        // Délai large : une pièce jointe peut peser des dizaines de Mo.
         let q = format!("(UID BODY.PEEK[{p}.MIME] BODY.PEEK[{p}])");
-        let f: Vec<_> = tokio::time::timeout(Duration::from_secs(600), async {
-            use futures::TryStreamExt;
-            lease
-                .conn
-                .session
-                .uid_fetch(m.uid.to_string(), q)
-                .await?
-                .try_collect()
-                .await
-        })
-        .await??;
+        let f = lease.conn.fetch(&[m.uid], &q).await?;
         let data = f.first().and_then(|f| mime::part(f, &path));
         lease.done();
         data.ok_or_else(missing)
@@ -1922,6 +1965,7 @@ impl MailService {
         let rules = self.config.get().rules;
         let read = rules.iter().any(Rule::needs_body);
         let (mut kept, mut problems) = (vec![], vec![]);
+        let all: HashSet<MsgRef> = rows.iter().map(at).collect();
         for mut row in rows {
             let body = if read {
                 self.load(&at(&row))
@@ -1935,7 +1979,7 @@ impl MailService {
             for action in rules::evaluate(&rules, &row, &body) {
                 match self.act(&action, &mut row).await {
                     Ok(gone) => moved |= gone,
-                    // Panne de réseau : toute la relève sera refaite.
+                    // Panne de réseau : toute la relève sera refaite, sauf les transferts partis.
                     Err(e) if unreachable(&e) => return Err(e),
                     // Une règle défectueuse ne doit pas empêcher de recevoir les mails.
                     Err(e) => {
@@ -1950,6 +1994,7 @@ impl MailService {
                 kept.push(row);
             }
         }
+        lock(&self.forwarded).retain(|(m, _)| !all.contains(m));
         Ok((kept, problems))
     }
 
@@ -1971,7 +2016,11 @@ impl MailService {
                 return Ok(false);
             }
             Action::Forward(to) => {
-                self.auto_forward(row, to).await?;
+                let done = (at(row), to.clone());
+                if !lock(&self.forwarded).contains(&done) {
+                    self.auto_forward(row, to).await?;
+                    lock(&self.forwarded).insert(done);
+                }
                 return Ok(false);
             }
             Action::Move(f) => {
@@ -2064,23 +2113,80 @@ impl MailService {
         Ok(out)
     }
 
-    /// Nouveaux messages au-dessus de `after`. Les règles ne trient que la réception.
-    pub async fn arrivals(&self, source: &Source, after: u32) -> Result<Arrivals> {
+    pub(crate) fn mark_of(&self, s: &Source) -> Option<Mark> {
+        let known = lock(&self.marks).get(s).copied();
+        known.or_else(|| self.store.as_ref()?.get_json(&s.account, "mark", &s.folder))
+    }
+
+    fn drop_mark(&self, s: &Source) {
+        lock(&self.marks).remove(s);
+        if let Some(store) = &self.store {
+            store.remove(&s.account, "mark", &s.folder);
+        }
+    }
+
+    /// Avance le repère ; il ne recule que si le dossier a été renuméroté.
+    pub(crate) fn set_mark(&self, s: &Source, new: Mark) {
+        let mut marks = lock(&self.marks);
+        let old = marks.entry(s.clone()).or_insert(new);
+        if old.validity != new.validity || new.uid > old.uid {
+            *old = new;
+        }
+        if let Some(store) = &self.store {
+            store.put_json(&s.account, "mark", &s.folder, old);
+        }
+    }
+
+    /// Nouveaux messages au-dessus de `after`, les plus anciens d'abord s'ils sont nombreux. Les
+    /// règles ne trient que la réception.
+    pub async fn arrivals(&self, source: &Source, after: Mark) -> Result<Arrivals> {
         let mut lease = self.lease(&source.account, Some(&source.folder)).await?;
-        lease.conn.select(&source.folder).await?;
-        let q = imap::Token::Raw(format!("UID {}:*", after.saturating_add(1)));
+        let m = lease.conn.select(&source.folder).await?;
+        let validity = m.uid_validity.unwrap_or(0);
+        if !after.holds(&m) {
+            // Dossier renuméroté : impossible de dire ce qui est nouveau. On repart du dernier
+            // message, sinon plus aucun n'arriverait.
+            let last = if m.exists > 0 {
+                let q = imap::Token::Raw("UID *".into());
+                lease.conn.search(&[q]).await?.first().copied()
+            } else {
+                None
+            };
+            lease.done();
+            let next = m.uid_next.unwrap_or(0);
+            lock(&self.folders)
+                .entry(source)
+                .sync(validity, next, m.exists);
+            lock(&self.bodies).retain(|k| k.account != source.account || k.folder != source.folder);
+            let top = Mark {
+                validity,
+                uid: last.unwrap_or(0).max(next.saturating_sub(1)),
+            };
+            self.set_mark(source, top);
+            return Ok(Arrivals {
+                top,
+                more: false,
+                rows: vec![],
+                problems: vec![],
+            });
+        }
+        let q = imap::Token::Raw(format!("UID {}:*", after.uid.saturating_add(1)));
         // « n:* » renvoie toujours au moins le dernier message, même plus ancien.
-        let uids: Vec<u32> = lease
+        let mut uids: Vec<u32> = lease
             .conn
             .search(&[q])
             .await?
             .into_iter()
-            .filter(|u| *u > after)
-            .take(200)
+            .filter(|u| *u > after.uid)
             .collect();
+        let waiting = uids.len().saturating_sub(ARRIVALS);
+        let uids = uids.split_off(waiting);
         let rows = imap::rows(&lease.conn.fetch(&uids, mime::ROW_QUERY).await?, source);
         lease.done();
-        let top = uids.first().copied().unwrap_or(after);
+        let top = Mark {
+            validity,
+            uid: uids.first().copied().unwrap_or(after.uid),
+        };
         let mut rows = self.remember(source, rows);
         {
             let mut placed = lock(&self.placed);
@@ -2091,8 +2197,10 @@ impl MailService {
         } else {
             (rows, vec![])
         };
+        self.set_mark(source, top);
         Ok(Arrivals {
             top,
+            more: waiting > 0,
             rows,
             problems,
         })

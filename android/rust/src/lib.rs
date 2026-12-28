@@ -19,7 +19,7 @@ use pocketmail_core::{
     privacy,
     rules::Rule,
     secrets::SecretStore,
-    service::new_id,
+    service::{Mark, new_id},
     watch::watch,
 };
 use serde::{Deserialize, de::DeserializeOwned};
@@ -266,8 +266,15 @@ impl Bridge {
                     account: arg(&v, "account")?,
                     folder: "INBOX".into(),
                 };
-                let new = s.arrivals(&source, arg(&v, "after")?).await?;
-                reply(json!({ "top": new.top, "rows": new.rows, "problems": new.problems }))
+                let after = Mark {
+                    validity: arg::<Option<u32>>(&v, "validity")?.unwrap_or(0),
+                    uid: arg(&v, "after")?,
+                };
+                let new = s.arrivals(&source, after).await?;
+                reply(json!({
+                    "top": new.top.uid, "validity": new.top.validity, "more": new.more,
+                    "rows": new.rows, "problems": new.problems
+                }))
             }
             "cached" => reply(s.cached(&arg::<Vec<Source>>(&v, "sources")?)),
             "undo_move" => reply(s.undo_move(&arg::<Vec<Moved>>(&v, "moved")?).await?),

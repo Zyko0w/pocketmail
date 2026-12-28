@@ -1,4 +1,4 @@
-import type { Account, Draft, Invite, MessageView, Person, Query, Row, Tag, When } from './api'
+import type { Account, Cursor, Draft, Invite, MessageView, Page, Person, Query, Row, Tag, When } from './api'
 
 const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' })
@@ -29,6 +29,12 @@ export function initials (p: Person): string {
 
 export const key = (m: { account: string, folder: string, uid: number }): string => `${m.account}\n${m.folder}\n${m.uid}`
 export const ref = ({ account, folder, uid }: Row) => ({ account, folder, uid })
+
+/** Suite d'une liste : un compte en panne en sort, les autres continuent. */
+export function remaining (page: Pick<Page, 'next' | 'errors'>): Cursor[] | null {
+  const left = page.next?.filter((c) => !page.errors.some((e) => e.account === c.source.account))
+  return left?.length ? left : null
+}
 
 /** « jean dupont <j@x.fr>, a@b.c » → personnes. Les virgules entre guillemets sont conservées. */
 export function parsePeople (text: string): Person[] {

@@ -204,7 +204,8 @@ class State(val api: Api, val scope: CoroutineScope, private val onTop: (String,
         listing = run(onError = { next = null; loading = false }) {
             val page: Page = api.ask("list") { arg("sources", emptyList<Source>()); arg("cursors", from); arg("query", query()); arg("limit", limit) }
             rows = (rows + page.rows).distinctBy { it.ref }
-            next = if (page.errors.isEmpty()) page.next else null
+            next = page.rest
+            if (page.errors.isNotEmpty()) listError = page.errors.joinToString("\n") { "${account(it.account)?.title} : ${it.message}" }
             loading = false
         }
     }

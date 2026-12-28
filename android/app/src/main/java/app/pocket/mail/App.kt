@@ -75,9 +75,15 @@ class App : Application() {
                 remember(a.id, page.rows.maxOfOrNull { it.uid } ?: 0)
                 return@runCatching
             }
-            val new: Arrivals = api.ask("arrivals") { arg("account", a.id); arg("after", tops.getLong(a.id, 0)) }
-            remember(a.id, new.top)
-            if (config.settings.notifications && !visible) notify(a, new.rows.filter { !it.seen })
+            // Un numéro ne vaut que pour une version de la boîte, gardée à côté.
+            val version = "${a.id}/version"
+            val fresh = mutableListOf<Row>()
+            do {
+                val new: Arrivals = api.ask("arrivals") { arg("account", a.id); arg("after", tops.getLong(a.id, 0)); arg("validity", tops.getLong(version, 0)) }
+                tops.edit().putLong(a.id, new.top).putLong(version, new.validity).apply()
+                fresh += new.rows.filter { !it.seen }
+                if (config.settings.notifications && !visible && new.rows.isNotEmpty()) notify(a, fresh)
+            } while (new.more)
         }
         if (MailWidget.used(this)) runCatching { widget(config) }
         // Des connexions neuves à chaque relève : le réseau mobile en coupe parfois sans prévenir.

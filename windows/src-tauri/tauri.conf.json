@@ -41,5 +41,5 @@
     "copyright": "Nans",
     "windows": { "nsis": { "languages": ["French"], "installMode": "currentUser", "installerHooks": "installer/hooks.nsh" } }
   },
-  "plugins": { "updater": { "pubkey": "", "endpoints": [], "windows": { "installMode": "passive" } } }
+  "plugins": { "updater": { "pubkey": "", "endpoints": [], "requireSignedVersion": true, "windows": { "installMode": "passive" } } }
 }

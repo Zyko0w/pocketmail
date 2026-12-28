@@ -20,7 +20,9 @@ verifier)
 signer)
   mkdir -p sortie
   cp "$(find "$2" -name '*-setup.exe' | head -1)" "$exe"
-  windows/node_modules/.bin/tauri signer sign "$PWD/$exe" >/dev/null
+  # La version entre dans la signature : l'application refuse une ancienne version annoncée comme neuve.
+  windows/node_modules/.bin/tauri signer sign --app-version "$version" "$PWD/$exe" >/dev/null
+  base64 -d < "$exe.sig" | grep -aqP "\tversion:\Q$version\E(\t|$)" || { echo "La version manque dans la signature." >&2; exit 1; }
   # Identifiant de la clé, au même endroit dans la signature et dans la clé publique de l'application.
   id() { base64 -d | sed -n 2p | base64 -d | od -An -tx1 -j2 -N8; }
   [ "$(id < "$exe.sig")" = "$(id <<< "$UPDATE_PUBKEY")" ] || { echo "La clé Windows ne correspond pas à POCKETMAIL_UPDATE_PUBKEY." >&2; exit 1; }

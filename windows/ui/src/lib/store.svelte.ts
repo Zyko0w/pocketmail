@@ -3,10 +3,10 @@ import { listen } from '@tauri-apps/api/event'
 import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 import {
   api, errorText, type Account, type Cursor, type Draft, type Due, type Failure, type Folder, type Later, type MailEvent, type Moved,
-  type MsgRef, type Pending, type Person, type Picked, type Role, type Row, type Rule, type Settings, type Source, type Tag
+  type MsgRef, type Page, type Pending, type Person, type Picked, type Role, type Row, type Rule, type Settings, type Source, type Tag
 } from './api'
 import type { IconName } from './icons'
-import { emptyDraft, escapeHtml, key, moments, parsePeople, parseSearch, ref, signatureOf, soonDate } from './format'
+import { emptyDraft, escapeHtml, key, moments, parsePeople, parseSearch, ref, remaining, signatureOf, soonDate } from './format'
 
 export type View = { kind: 'role', role: Role } | { kind: 'folder', account: string, path: string }
 export interface Toast { id: number, text: string, bad?: boolean, action?: { label: string, run: () => void } }
@@ -103,12 +103,8 @@ class Store {
     await listen('pending', () => void this.#takePending())
     await api.ready()
     await this.#takePending()
-    // Au retour de veille, les connexions sont mortes sans que rien ne l'ait signalé.
-    let last = Date.now()
-    setInterval(() => {
-      if (Date.now() - last > 90_000) this.run(async () => { await api.reconnect(); await this.refresh() })
-      last = Date.now()
-    }, 20_000)
+    // Retour de veille : Rust a rouvert les connexions, la liste est à relire.
+    await listen('resumed', () => void this.refresh())
     setInterval(() => this.accounts.forEach((a) => this.loadFolders(a.id)), 180_000)
     setTimeout(() => void this.offerUpdate(), 5_000)
     setInterval(() => void this.offerUpdate(), 6 * 3_600_000)
@@ -253,12 +249,16 @@ class Store {
       this.next = page.next
       const alive = new Set(page.rows.map(key))
       for (const k of this.picked) if (!alive.has(k)) this.picked.delete(k)
-      this.listError = page.errors.map((e) => `${this.account(e.account)?.email ?? 'Compte'} : ${e.message}`).join('\n')
+      this.listError = this.#problems(page)
     } catch (e) {
       if (ticket === this.#ticket) this.listError = errorText(e)
     } finally {
       if (ticket === this.#ticket) this.loading = false
     }
+  }
+
+  #problems (page: Page): string {
+    return page.errors.map((e) => `${this.account(e.account)?.email ?? 'Compte'} : ${e.message}`).join('\n')
   }
 
   async more (limit = PAGE): Promise<void> {
@@ -270,7 +270,8 @@ class Store {
       if (ticket !== this.#ticket) return
       const seen = new Set(this.rows.map(key))
       this.rows = [...this.rows, ...page.rows.filter((r) => !seen.has(key(r)))]
-      this.next = page.errors.length ? null : page.next
+      this.next = remaining(page)
+      if (page.errors.length) this.listError = this.#problems(page)
     } catch (e) {
       this.next = null
       this.toast(errorText(e), { bad: true })

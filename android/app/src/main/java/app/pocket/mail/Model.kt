@@ -105,8 +105,11 @@ import kotlinx.serialization.Serializable
 )
 @Serializable data class Cursor(val source: Source, val before: Long)
 @Serializable data class SourceError(val account: String, val code: String, val message: String)
-@Serializable data class Page(val rows: List<Row>, val next: List<Cursor>? = null, val errors: List<SourceError> = emptyList())
-@Serializable data class Arrivals(val top: Long, val rows: List<Row>, val problems: List<String> = emptyList())
+@Serializable data class Page(val rows: List<Row>, val next: List<Cursor>? = null, val errors: List<SourceError> = emptyList()) {
+    /** Suite de la liste : un compte en panne en sort, les autres continuent. */
+    val rest get() = next?.filter { c -> errors.none { it.account == c.source.account } }?.ifEmpty { null }
+}
+@Serializable data class Arrivals(val top: Long, val validity: Long = 0, val more: Boolean = false, val rows: List<Row>, val problems: List<String> = emptyList())
 @Serializable data class Provider(
     val name: String, val imap: Server, val smtp: Server, val username: String, val auth: List<String>, val ready: List<String> = emptyList(), val hint: String = "",
     val helpUrl: String? = null, val certain: Boolean = true,

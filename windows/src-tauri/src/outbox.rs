@@ -114,9 +114,9 @@ impl Outbox {
             .is_some_and(|tx| tx.send(Order::Cancel).is_ok())
     }
 
-    /// Envoie tout de suite ce qui attend, puis attend la fin des envois (90 s au plus). Faux si
-    /// un message serait perdu en quittant.
-    pub async fn flush(&self) -> bool {
+    /// Envoie tout de suite ce qui attend, puis attend la fin des envois (90 s au plus). L'erreur
+    /// dit pourquoi un message serait perdu en quittant.
+    pub async fn flush(&self) -> Result<(), &'static str> {
         self.stuck.store(false, std::sync::atomic::Ordering::SeqCst);
         for (_, tx) in self.lock().drain() {
             let _ = tx.send(Order::Now);
@@ -127,7 +127,20 @@ impl Outbox {
         {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        !self.stuck.load(std::sync::atomic::Ordering::SeqCst)
+        verdict(
+            self.sending.load(std::sync::atomic::Ordering::SeqCst),
+            self.stuck.load(std::sync::atomic::Ordering::SeqCst),
+        )
+    }
+}
+
+fn verdict(sending: usize, stuck: bool) -> Result<(), &'static str> {
+    if stuck {
+        Err("Un message n'a pas pu partir. Réglez-le d'abord.")
+    } else if sending > 0 {
+        Err("Un message est encore en cours d'envoi. Réessayez dans un instant.")
+    } else {
+        Ok(())
     }
 }
 
@@ -162,4 +175,16 @@ async fn rescue(app: &AppHandle, draft: &Draft, ids: &[String], why: &str) -> Op
         desktop::later(app, pending);
     }
     saved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::verdict;
+
+    #[test]
+    fn a_message_still_leaving_blocks_the_exit() {
+        assert!(verdict(0, false).is_ok());
+        assert!(verdict(1, false).is_err_and(|why| why.contains("en cours")));
+        assert!(verdict(0, true).is_err());
+    }
 }

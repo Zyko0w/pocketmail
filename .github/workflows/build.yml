@@ -46,8 +46,7 @@ jobs:
           curl -sSfLo audit.tgz "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.22.2/$name.tgz"
           echo "7fb9497f8594b389e5fce5ef9b92db08432996895b2e0c5a0167a69ed445c428  audit.tgz" | sha256sum --check
           tar xzf audit.tgz -C "$RUNNER_TEMP"
-          # RUSTSEC-2026-0724 : zbus ne sert que sous Linux, absent des applications publiées.
-          "$RUNNER_TEMP/$name/cargo-audit" audit --ignore RUSTSEC-2026-0724
+          "$RUNNER_TEMP/$name/cargo-audit" audit
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dovecot-imapd
       # Contre un vrai serveur IMAP : l'installation du paquet lance un service, à arrêter avant.
       - name: Tests du cœur

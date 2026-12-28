@@ -140,16 +140,10 @@ fn order_accounts(mail: Mail<'_>, ids: Vec<String>) -> Result<()> {
     mail.order_accounts(&ids)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn remove_account(app: AppHandle, mail: Mail<'_>, id: String) -> Result<()> {
     desktop::unwatch(&app, &id);
     mail.remove_account(&id)
-}
-
-#[tauri::command]
-fn reconnect(app: AppHandle, mail: Mail<'_>) {
-    mail.reset_connections();
-    desktop::watch_all(&app);
 }
 
 #[tauri::command]
@@ -176,12 +170,12 @@ fn default_apps(app: AppHandle) -> Result<()> {
         .map_err(|e| Error::Invalid(e.to_string()))
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn store_usage(mail: Mail<'_>) -> u64 {
     mail.store_usage()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn clear_store(mail: Mail<'_>) {
     mail.clear_store();
 }
@@ -310,7 +304,7 @@ async fn transfer(
 }
 
 /// Derniers messages connus, affichés en attendant le serveur.
-#[tauri::command]
+#[tauri::command(async)]
 fn cached(mail: Mail<'_>, sources: Vec<Source>) -> Vec<Row> {
     mail.cached(&sources)
 }
@@ -375,19 +369,19 @@ async fn empty(mail: Mail<'_>, account: String, role: Role) -> Result<usize> {
 }
 
 /// Nettoie un HTML cité ou collé avant son entrée dans l'éditeur, donc dans la page.
-#[tauri::command]
+#[tauri::command(async)]
 fn clean_html(html: String) -> String {
     pocketmail_core::sanitize::for_compose(&html)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn suggest(mail: Mail<'_>, text: String) -> Vec<Person> {
     mail.suggest(&text)
 }
 
 // ---- Chiffrement -----------------------------------------------------------------------
 
-#[tauri::command]
+#[tauri::command(async)]
 fn own_keys(mail: Mail<'_>) -> Result<Vec<OwnKey>> {
     mail.own_keys()
 }
@@ -587,7 +581,7 @@ async fn pick_files(app: AppHandle, files: State<'_, Files>) -> Result<Vec<Picke
 }
 
 /// Fichier déposé ou collé dans la rédaction : son contenu arrive brut, son nom en en-tête.
-#[tauri::command]
+#[tauri::command(async)]
 fn add_file(files: State<'_, Files>, request: Request<'_>) -> Result<Picked> {
     let name = request
         .headers()
@@ -716,7 +710,6 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         update_account,
         order_accounts,
         remove_account,
-        reconnect,
         set_settings,
         set_google_secret,
         set_rules,

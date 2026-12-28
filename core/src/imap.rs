@@ -1,7 +1,11 @@
 //! Couche IMAP : réserve de connexions par compte et opérations élémentaires.
 
 use std::{
-    sync::{Arc, Mutex},
+    pin::pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -17,7 +21,7 @@ use tokio::{
 
 use crate::{
     Error, Result,
-    guard::Guard,
+    guard::{Guard, Wire},
     mime,
     model::{Account, Folder, Query, Role, Row, Source},
     tls,
@@ -32,6 +36,31 @@ const MAX_CONNS: usize = 3;
 const BATCH: usize = 500;
 const IDLE_CHECK: Duration = Duration::from_secs(45);
 pub const OP: Duration = Duration::from_secs(60);
+/// Un message de 25 Mo sur une connexion lente dépasse largement [`OP`].
+const LONGEST: Duration = Duration::from_secs(20 * 60);
+
+/// Attend tant que des octets arrivent : abandonne après `quiet` sans rien recevoir, et au bout
+/// de `longest` dans tous les cas.
+async fn patient<T>(
+    received: &AtomicU64,
+    quiet: Duration,
+    longest: Duration,
+    work: impl Future<Output = T>,
+) -> Result<T> {
+    let mut work = pin!(work);
+    let start = Instant::now();
+    let mut before = received.load(Ordering::Relaxed);
+    loop {
+        if let Ok(out) = timeout(quiet, &mut work).await {
+            return Ok(out);
+        }
+        let now = received.load(Ordering::Relaxed);
+        if now == before || start.elapsed() >= longest {
+            return Err(Error::Timeout);
+        }
+        before = now;
+    }
+}
 
 pub enum Credential {
     Password(String),
@@ -50,6 +79,7 @@ pub struct Caps {
 pub struct Conn {
     pub session: Session,
     pub caps: Caps,
+    wire: Arc<Wire>,
     selected: Option<String>,
     used: Instant,
 }
@@ -67,7 +97,9 @@ impl async_imap::Authenticator for XOAuth2 {
 impl Conn {
     pub async fn open(account: &Account, cred: &Credential) -> Result<Self> {
         let stream = tls::connect_imap(&account.imap).await?;
-        let client = async_imap::Client::new(Box::new(Guard::new(stream)) as BoxStream);
+        let wire = Arc::new(Wire::default());
+        let guard = Guard::new(stream, wire.clone());
+        let client = async_imap::Client::new(Box::new(guard) as BoxStream);
         let host = account.imap.host.clone();
         let refused = |e: async_imap::error::Error| {
             match e {
@@ -111,6 +143,7 @@ impl Conn {
         Ok(Self {
             session,
             caps,
+            wire,
             selected: None,
             used: Instant::now(),
         })
@@ -176,27 +209,48 @@ impl Conn {
         Ok(out)
     }
 
+    /// Ordre refusé par le serveur.
+    fn accepted(&self) -> Result<()> {
+        self.wire
+            .refusal()
+            .map_or(Ok(()), |why| Err(Error::Server(why)))
+    }
+
+    /// Lecture refusée : panne passagère, à refaire. Une réponse partielle est gardée, sinon un
+    /// seul message abîmé sur le serveur cacherait tous les autres.
+    fn answered(&self, got: Vec<Fetch>) -> Result<Vec<Fetch>> {
+        match self.wire.refusal() {
+            Some(reason) if got.is_empty() => Err(Error::Connect {
+                host: "le serveur".into(),
+                reason,
+            }),
+            _ => Ok(got),
+        }
+    }
+
     pub async fn fetch(&mut self, uids: &[u32], query: &str) -> Result<Vec<Fetch>> {
         if uids.is_empty() {
             return Ok(vec![]);
         }
         let set = uid_set(uids);
-        Ok(timeout(OP, async {
+        let got = patient(&self.wire.received, OP, LONGEST, async {
             self.session
                 .uid_fetch(set, query)
                 .await?
                 .try_collect()
                 .await
         })
-        .await??)
+        .await??;
+        self.answered(got)
     }
 
     pub async fn fetch_seq(&mut self, from: u32, to: u32, query: &str) -> Result<Vec<Fetch>> {
         let set = format!("{from}:{to}");
-        Ok(timeout(OP, async {
+        let got = timeout(OP, async {
             self.session.fetch(set, query).await?.try_collect().await
         })
-        .await??)
+        .await??;
+        self.answered(got)
     }
 
     /// Recherche côté serveur ; UID décroissants.
@@ -220,6 +274,7 @@ impl Conn {
             self.search_utf8(criteria).await
         })
         .await??;
+        self.accepted()?;
         uids.sort_unstable_by(|a, b| b.cmp(a));
         uids.dedup();
         Ok(uids)
@@ -285,6 +340,7 @@ impl Conn {
                 s.try_for_each(|_| async { Ok(()) }).await
             })
             .await??;
+            self.accepted()?;
         }
         Ok(())
     }
@@ -729,6 +785,32 @@ pub enum Acquired {
 #[expect(clippy::unwrap_used, reason = "tests")]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn slow_downloads_finish_and_silent_servers_do_not_hang() {
+        let ms = Duration::from_millis;
+        let received = AtomicU64::new(0);
+        let drip = |rounds: u32| {
+            let received = &received;
+            async move {
+                for _ in 0..rounds {
+                    tokio::time::sleep(ms(50)).await;
+                    received.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        };
+        // Plus long que le délai de silence, mais jamais silencieux.
+        assert!(
+            patient(&received, ms(200), ms(60_000), drip(12))
+                .await
+                .is_ok()
+        );
+        // Goutte à goutte sans fin : borné.
+        let endless = patient(&received, ms(200), ms(300), drip(u32::MAX)).await;
+        assert!(matches!(endless, Err(Error::Timeout)));
+        let silent = patient(&received, ms(100), ms(60_000), std::future::pending::<()>());
+        assert!(matches!(silent.await, Err(Error::Timeout)));
+    }
 
     #[test]
     fn uid_set_compacts_ranges() {

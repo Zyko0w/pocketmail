@@ -9,6 +9,7 @@ use std::{
         Mutex,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, SystemTime},
 };
 
 use pocketmail_core::{
@@ -80,6 +81,13 @@ pub fn arguments(app: &AppHandle, args: &[String]) {
     }
 }
 
+const TICK: Duration = Duration::from_secs(30);
+
+/// L'attente d'un tour a duré bien plus que prévu : le PC dormait.
+fn slept(before: SystemTime, after: SystemTime) -> bool {
+    after.duration_since(before).is_ok_and(|d| d > TICK * 3)
+}
+
 /// Rappels et envois programmés toutes les 30 secondes, ménage toutes les heures.
 pub fn clock(app: &AppHandle) {
     let app = app.clone();
@@ -117,7 +125,15 @@ pub fn clock(app: &AppHandle) {
             if !done.is_empty() {
                 let _ = app.emit("later", done);
             }
-            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            let before = SystemTime::now();
+            tokio::time::sleep(TICK).await;
+            // Au retour de veille, les connexions sont mortes sans que rien ne l'ait signalé.
+            // Vu ici et non dans la page, qui n'existe plus une fois la fenêtre fermée.
+            if slept(before, SystemTime::now()) {
+                mail.reset_connections();
+                watch_all(&app);
+                let _ = app.emit("resumed", ());
+            }
         }
     });
 }
@@ -227,7 +243,8 @@ pub fn quit_after_sending(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         // Message ni parti ni sauvé : quitter le perdrait. La fenêtre revient avec lui.
-        if !app.state::<Outbox>().flush().await {
+        if let Err(why) = app.state::<Outbox>().flush().await {
+            notify::show(&app, "Pocket Mail reste ouvert", why, None);
             app.state::<Desktop>()
                 .quitting
                 .store(false, Ordering::SeqCst);
@@ -330,4 +347,19 @@ fn follow<F: Future<Output = ()> + Send + 'static>(
             }
         });
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_long_jump_means_the_pc_slept() {
+        let start = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000);
+        assert!(!slept(start, start + TICK));
+        assert!(!slept(start, start + TICK * 2));
+        assert!(slept(start, start + Duration::from_secs(3_600)));
+        // Horloge reculée (heure d'hiver corrigée à la main…) : rien à refaire.
+        assert!(!slept(start, SystemTime::UNIX_EPOCH));
+    }
 }

@@ -14,6 +14,7 @@
 
 - **Chiffrement** : XChaCha20-Poly1305, clé aléatoire gardée dans le coffre du système. Les noms de fichiers ne révèlent ni adresse ni dossier.
 - **Ménage** : toutes les heures et au démarrage. Un mail ni reçu ni relu depuis 7 jours part ; au-delà de 200 Mo, les plus anciens partent d'abord. Les messages de plus de 2 Mo ne sont pas gardés.
+- **Mails reçus application fermée** : la réserve garde aussi le numéro du dernier mail relevé. Au démarrage, les règles trient ce qui est arrivé depuis. Sans réserve, ou après une absence plus longue que sa durée, elles ne s'appliquent qu'aux mails suivants.
 - **À vous de choisir** : *Réglages → Général*, de « Jamais » (rien n'est écrit) à 30 jours. Un bouton efface tout de suite.
 - Retirer un compte efface ses mails de l'appareil. La désinstallation efface tout.
 

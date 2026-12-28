@@ -7,6 +7,10 @@
 use std::{
     io,
     pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     task::{Context, Poll},
 };
 
@@ -19,6 +23,47 @@ const MAX_DEPTH: u32 = 60;
 /// Aucun fournisseur n'accepte des messages aussi gros.
 const MAX_LITERAL: u64 = 300 << 20;
 
+/// Début de ligne gardé pour lire la réponse finale d'une commande.
+const MAX_LINE: usize = 300;
+
+/// Ce que la connexion a vu passer.
+#[derive(Debug, Default)]
+pub struct Wire {
+    /// Octets reçus, pour distinguer un gros message lent d'un serveur muet.
+    pub received: AtomicU64,
+    /// Refus de la dernière commande terminée. `async-imap` n'en dit rien pour FETCH, STORE et
+    /// SEARCH : un ordre refusé passerait pour exécuté.
+    refused: Mutex<Option<String>>,
+}
+
+impl Wire {
+    pub fn refusal(&self) -> Option<String> {
+        self.refused.lock().ok()?.take()
+    }
+}
+
+/// Réponse finale (« a1 NO [CODE] raison ») : `Some(None)` si la commande est acceptée.
+fn outcome(line: &[u8]) -> Option<Option<String>> {
+    if matches!(line.first(), None | Some(b'*' | b'+')) {
+        return None;
+    }
+    let line = String::from_utf8_lossy(line);
+    let mut words = line.trim_end().splitn(3, ' ').skip(1);
+    let (status, reason) = (words.next()?, words.next().unwrap_or_default());
+    let is = |s: &str| status.eq_ignore_ascii_case(s);
+    // Un message supprimé entre-temps n'est pas un refus.
+    if is("OK") || reason.to_ascii_uppercase().starts_with("[EXPUNGEISSUED]") {
+        return Some(None);
+    }
+    (is("NO") || is("BAD")).then(|| {
+        Some(if reason.is_empty() {
+            "sans explication".into()
+        } else {
+            reason.into()
+        })
+    })
+}
+
 #[derive(Debug, Default)]
 struct Scan {
     depth: u32,
@@ -27,6 +72,9 @@ struct Scan {
     /// Longueur en cours de lecture entre accolades, puis octets de ce bloc restant à sauter.
     size: Option<u64>,
     skip: u64,
+    line: Vec<u8>,
+    /// Issue de la dernière commande terminée, à relever.
+    done: Option<Option<String>>,
 }
 
 impl Scan {
@@ -45,10 +93,19 @@ impl Scan {
                 // Une annonce de bloc termine la ligne ; sinon, la réponse suivante repart de zéro.
                 match self.size.take() {
                     Some(n) => self.skip = n,
-                    None => self.depth = 0,
+                    None => {
+                        self.depth = 0;
+                        if let Some(o) = outcome(&self.line) {
+                            self.done = Some(o);
+                        }
+                        self.line.clear();
+                    }
                 }
                 (self.quoted, self.escaped) = (false, false);
                 continue;
+            }
+            if self.line.len() < MAX_LINE {
+                self.line.push(b);
             }
             if self.quoted {
                 match b {
@@ -91,13 +148,15 @@ impl Scan {
 pub struct Guard {
     inner: BoxStream,
     scan: Scan,
+    wire: Arc<Wire>,
 }
 
 impl Guard {
-    pub fn new(inner: BoxStream) -> Self {
+    pub fn new(inner: BoxStream, wire: Arc<Wire>) -> Self {
         Self {
             inner,
             scan: Scan::default(),
+            wire,
         }
     }
 }
@@ -110,7 +169,24 @@ impl AsyncRead for Guard {
     ) -> Poll<io::Result<()>> {
         let before = buf.filled().len();
         std::task::ready!(Pin::new(&mut self.inner).poll_read(cx, buf))?;
-        if self.scan.accept(&buf.filled()[before..]) {
+        let new = &buf.filled()[before..];
+        // `async-imap` prend une connexion fermée pour la fin normale d'une réponse : une liste
+        // tronquée ou un ordre jamais exécuté passeraient pour réussis.
+        if new.is_empty() && buf.remaining() > 0 {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "connexion fermée par le serveur",
+            )));
+        }
+        self.wire
+            .received
+            .fetch_add(new.len() as u64, Ordering::Relaxed);
+        if self.scan.accept(new) {
+            if let Some(o) = self.scan.done.take()
+                && let Ok(mut refused) = self.wire.refused.lock()
+            {
+                *refused = o;
+            }
             return Poll::Ready(Ok(()));
         }
         buf.set_filled(before);
@@ -165,6 +241,29 @@ mod tests {
             format!("* 1 FETCH (BODY[] {{1}}\r\n{deep})\r\n").as_bytes()
         ));
         assert!(verdict("* OK l'a\"b (\r\n".repeat(500).as_bytes()));
+    }
+
+    #[test]
+    fn refusals_are_seen_but_never_inside_a_message() {
+        let last = |data: &[u8]| {
+            let mut whole = Scan::default();
+            whole.accept(data);
+            let mut s = Scan::default();
+            data.chunks(1).for_each(|c| {
+                s.accept(c);
+            });
+            assert_eq!(whole.done, s.done);
+            whole.done
+        };
+        let refused = |why: &str| Some(Some(why.to_string()));
+        assert_eq!(last(b"* 1 EXISTS\r\na1 OK fait\r\n"), Some(None));
+        assert_eq!(last(b"a1 NO [NOPERM] non\r\n"), refused("[NOPERM] non"));
+        assert_eq!(last(b"a1 bad\r\n"), refused("sans explication"));
+        assert_eq!(last(b"a1 NO [EXPUNGEISSUED] x\r\n"), Some(None));
+        assert_eq!(last(b"a1 NO x\r\na2 OK x\r\n"), Some(None));
+        // Texte choisi par l'expéditeur d'un mail, ou réponse sans rapport.
+        assert_eq!(last(b"* 1 FETCH (BODY[] {9}\r\na1 NO x\r\n)\r\n"), None);
+        assert_eq!(last(b"* NO disque presque plein\r\n+ NO x\r\n"), None);
     }
 
     #[test]

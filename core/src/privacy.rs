@@ -101,10 +101,53 @@ fn one_edit(a: &str, b: &str) -> bool {
     }
 }
 
+/// Messageries ouvertes à tous : partager ce domaine avec un contact ne prouve rien.
+const PUBLIC: &[&str] = &[
+    "gmail.com",
+    "googlemail.com",
+    "outlook.com",
+    "outlook.fr",
+    "hotmail.com",
+    "hotmail.fr",
+    "live.com",
+    "live.fr",
+    "msn.com",
+    "yahoo.com",
+    "yahoo.fr",
+    "ymail.com",
+    "icloud.com",
+    "me.com",
+    "mac.com",
+    "proton.me",
+    "protonmail.com",
+    "pm.me",
+    "gmx.com",
+    "gmx.fr",
+    "gmx.net",
+    "gmx.de",
+    "web.de",
+    "mail.com",
+    "aol.com",
+    "zoho.com",
+    "yandex.com",
+    "fastmail.com",
+    "tuta.com",
+    "tutanota.com",
+    "orange.fr",
+    "wanadoo.fr",
+    "free.fr",
+    "sfr.fr",
+    "neuf.fr",
+    "bbox.fr",
+    "numericable.fr",
+    "laposte.net",
+];
+
 /// Adresse habituelle du contact que cet expéditeur semble imiter.
 ///
-/// Deux signaux seulement, pour ne pas crier au loup : le même nom complet avec un autre
-/// domaine, ou un domaine à une lettre près de celui d'un contact.
+/// Deux signaux seulement, pour ne pas crier au loup : le même nom complet avec une autre
+/// adresse, ou un domaine à une lettre près de celui d'un contact. Un collègue (même domaine
+/// privé qu'un contact) n'est jamais signalé.
 pub fn lookalike(from: &Person, contacts: &[Person]) -> Option<String> {
     let email = from.email.to_lowercase();
     if email.is_empty()
@@ -115,12 +158,13 @@ pub fn lookalike(from: &Person, contacts: &[Person]) -> Option<String> {
         return None;
     }
     let host = domain(&email);
-    if contacts.iter().any(|c| domain(&c.email) == host) {
+    let public = PUBLIC.contains(&host.as_str());
+    if !public && contacts.iter().any(|c| domain(&c.email) == host) {
         return None;
     }
     let name = from.name.trim().to_lowercase();
     let same_name = |c: &&Person| name.contains(' ') && c.name.trim().to_lowercase() == name;
-    let close = |c: &&Person| host.len() > 6 && one_edit(&host, &domain(&c.email));
+    let close = |c: &&Person| !public && host.len() > 6 && one_edit(&host, &domain(&c.email));
     contacts
         .iter()
         .find(same_name)
@@ -167,6 +211,24 @@ mod tests {
             Some("lea@client-nord.fr")
         );
         assert!(lookalike(&p("Compta", "compta@cliemt-nord.fr"), &known).is_some());
+    }
+
+    #[test]
+    fn public_mail_domains_do_not_vouch_for_the_sender() {
+        // Marc écrit depuis Gmail : cela ne rend pas digne de confiance tout Gmail.
+        let known = [
+            p("Léa Robin", "lea@client-nord.fr"),
+            p("Marc Petit", "marc.petit@gmail.com"),
+        ];
+        assert_eq!(
+            lookalike(&p("Léa Robin", "faux.compte@gmail.com"), &known).as_deref(),
+            Some("lea@client-nord.fr")
+        );
+        assert!(lookalike(&p("Marc Petit", "marc.petit.pro@gmail.com"), &known).is_some());
+        assert!(lookalike(&p("Zoé Blanc", "zoe@gmail.com"), &known).is_none());
+        // ymail.com est à une lettre de gmail.com, sans imiter personne.
+        assert!(lookalike(&p("Zoé Blanc", "zoe@ymail.com"), &known).is_none());
+        assert!(lookalike(&p("Zoé Blanc", "zoe@gmai.com"), &known).is_some());
     }
 
     #[test]

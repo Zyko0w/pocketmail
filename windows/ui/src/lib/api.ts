@@ -96,7 +96,6 @@ export const api = {
   updateAccount: (account: Account) => invoke('update_account', { account }),
   orderAccounts: (ids: string[]) => invoke('order_accounts', { ids }),
   removeAccount: (id: string) => invoke('remove_account', { id }),
-  reconnect: () => invoke('reconnect'),
   setSettings: (settings: Settings) => invoke('set_settings', { settings }),
   setGoogleSecret: (client: string, secret: string) => invoke('set_google_secret', { client, secret }),
   setRules: (rules: Rule[]) => invoke('set_rules', { rules }),

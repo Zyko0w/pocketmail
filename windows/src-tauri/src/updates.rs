@@ -52,10 +52,8 @@ pub async fn install_update(app: AppHandle) -> Result<()> {
     };
     let data = update.download(|_, _| {}, || {}).await.map_err(failed)?;
     // Sous Windows, l'installation ferme l'application : les envois en attente partent d'abord.
-    if !app.state::<Outbox>().flush().await {
-        return Err(Error::Invalid(
-            "Un message n'a pas pu partir. Réglez-le avant de mettre à jour.".into(),
-        ));
+    if let Err(why) = app.state::<Outbox>().flush().await {
+        return Err(Error::Invalid(why.into()));
     }
     crate::files::clear_opened();
     update.install(data).map_err(failed)?;

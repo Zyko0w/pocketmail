@@ -12,6 +12,7 @@ use tokio::{
 use crate::{
     Error, MailService, Result,
     model::{Row, Source},
+    service::Mark,
 };
 
 /// Les box coupent souvent une connexion muette après dix minutes.
@@ -45,9 +46,8 @@ pub async fn watch(service: Arc<MailService>, account: String, tx: UnboundedSend
 pub async fn watch_folder(service: Arc<MailService>, source: Source, tx: UnboundedSender<Event>) {
     let main = source.folder.eq_ignore_ascii_case("INBOX");
     let mut wait = Duration::from_secs(2);
-    let mut last: Option<u32> = None;
     loop {
-        let error = match session(&service, &source, &mut last, &tx, &mut wait).await {
+        let error = match session(&service, &source, &tx, &mut wait).await {
             Ok(()) => continue,
             Err(e) => e,
         };
@@ -77,7 +77,6 @@ pub async fn watch_folder(service: Arc<MailService>, source: Source, tx: Unbound
 async fn session(
     service: &MailService,
     source: &Source,
-    last: &mut Option<u32>,
     tx: &UnboundedSender<Event>,
     wait: &mut Duration,
 ) -> Result<()> {
@@ -86,8 +85,13 @@ async fn session(
     let config = service.config.account(account)?;
     let mut conn = service.connect(&config).await?;
     let m = conn.select(&source.folder).await?;
-    // Au démarrage, l'existant n'est pas « nouveau » ; après une coupure, on rattrape.
-    let mut seen = *last.get_or_insert(m.uid_next.unwrap_or(1).saturating_sub(1));
+    // Au démarrage, l'existant n'est pas « nouveau » ; après une coupure ou une veille, on
+    // rattrape à partir du dernier message relevé.
+    let mut seen = service.mark_of(source).unwrap_or(Mark {
+        validity: m.uid_validity.unwrap_or(0),
+        uid: m.uid_next.unwrap_or(1).saturating_sub(1),
+    });
+    service.set_mark(source, seen);
     *wait = Duration::from_secs(2);
     if main {
         let _ = tx.send(Event::Status {
@@ -103,8 +107,13 @@ async fn session(
     loop {
         let new = service.arrivals(source, seen).await?;
         let fresh = !new.rows.is_empty();
+        // Dossier renuméroté : la liste affichée désigne des messages qui n'existent plus.
+        if new.top.validity != seen.validity {
+            let _ = tx.send(Event::Changed {
+                account: account.into(),
+            });
+        }
         seen = new.top;
-        *last = Some(seen);
         for message in new.problems {
             let _ = tx.send(Event::Problem {
                 account: account.into(),
@@ -117,6 +126,9 @@ async fn session(
                 account: account.into(),
                 rows,
             });
+        }
+        if new.more {
+            continue;
         }
         if main && (fresh || first) {
             // Facultatif : un échec ne doit pas interrompre la surveillance.

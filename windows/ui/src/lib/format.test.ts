@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { MessageView, Row } from './api'
-import { googleEvent, instant, inviteDates, moments, parsePeople, parseSearch, replyDraft, threads, signatureOf, validEmail } from './format'
+import { googleEvent, instant, inviteDates, moments, parsePeople, parseSearch, remaining, replyDraft, threads, signatureOf, validEmail } from './format'
 
 const row = (uid: number, messageId: string, references: string[] = []): Row => ({
   account: 'a', folder: 'INBOX', uid, messageId, references, from: { name: 'Zoé', email: 'zoe@x.fr' }, to: [], cc: [],
@@ -9,6 +9,19 @@ const row = (uid: number, messageId: string, references: string[] = []): Row => 
 const view = (over: Partial<MessageView> = {}): MessageView => ({
   ...row(1, 'm1', ['m0']), to: [{ name: '', email: 'Moi@x.fr' }, { name: 'Léo', email: 'leo@x.fr' }], replyTo: [], html: null,
   text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, bcc: [], lookalike: null, security: null, invite: null, ...over
+})
+
+describe('suite de la liste', () => {
+  const cursor = (account: string) => ({ source: { account, folder: 'INBOX' }, before: 9 })
+  const error = { account: 'a', code: 'timeout', message: 'x' }
+  it('continue avec les autres comptes quand un seul est en panne', () => {
+    expect(remaining({ next: [cursor('a'), cursor('b')], errors: [error] })).toEqual([cursor('b')])
+    expect(remaining({ next: [cursor('a')], errors: [] })).toEqual([cursor('a')])
+  })
+  it("s'arrête quand il ne reste que le compte en panne", () => {
+    expect(remaining({ next: [cursor('a')], errors: [error] })).toBeNull()
+    expect(remaining({ next: null, errors: [] })).toBeNull()
+  })
 })
 
 describe('conversations', () => {
