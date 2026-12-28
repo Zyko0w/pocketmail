@@ -2,6 +2,16 @@
 
 La section de la version courante est affichée dans l'application au moment de la mise à jour.
 
+## 0.4.0
+
+- Sécurité : faux expéditeurs mieux repérés, et une signature ne peut plus s'afficher sous un autre nom.
+- S/MIME : l'autorité, les dates et l'usage de chaque certificat sont vérifiés. Sur Windows, la révocation aussi, si vous l'activez.
+- OpenPGP : l'objet des messages est chiffré à l'envoi.
+- Recherche dans les messages chiffrés, sans rien envoyer hors de l'appareil.
+- Confirmations de lecture : demandez-en une, ou répondez seulement si vous êtes d'accord.
+- Windows : tri par expéditeur, objet, taille ou date.
+- Corrections : mails manqués après une coupure ou une arrivée massive, refus du serveur signalés, réglages récupérés s'ils sont abîmés.
+
 ## 0.3.2
 
 - Téléphone : notifications immédiates pour tous. L'option « Économiser la batterie » revient à une relève toutes les 15 minutes.

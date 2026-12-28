@@ -4152,7 +4152,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "notify-rust",
  "pocketmail-certs",
@@ -4172,7 +4172,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail-android"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "jni 0.22.5",
  "pocketmail-core",
@@ -4184,7 +4184,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail-certs"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "pocketmail-core",
  "windows-sys 0.61.2",
@@ -4192,7 +4192,7 @@ dependencies = [
 
 [[package]]
 name = "pocketmail-core"
-version = "0.3.2"
+version = "0.4.0"
 dependencies = [
  "aes",
  "aes-gcm",
