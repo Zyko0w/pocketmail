@@ -8,8 +8,11 @@
 //! - une signature valable faite par quelqu'un d'autre que l'expéditeur affiché est une alerte.
 
 mod ber;
+pub mod issuers;
 pub mod pgp;
 pub mod smime;
+
+use std::sync::Arc;
 
 use ::pgp::composed::{SignedPublicKey, SignedSecretKey};
 use base64::{Engine, prelude::BASE64_STANDARD};
@@ -17,7 +20,7 @@ use mail_parser::{MessageParser, MimeHeaders};
 
 use crate::{
     Error, Result,
-    model::{ContactKey, Protect, Scheme, Seal, Trust},
+    model::{Authority, ContactKey, Protect, Scheme, Seal, Trust},
 };
 
 /// Taille maximale d'un message déchiffré : au-delà, sans doute une « bombe » de compression.
@@ -40,6 +43,8 @@ pub struct KeyInfo {
 pub enum Verdict {
     Good(KeyInfo),
     Expired(KeyInfo),
+    /// Certificat prévu pour autre chose que le courrier.
+    Misused(KeyInfo),
     /// Le message a été modifié, ou la signature est fausse.
     Bad,
     NoKey,
@@ -51,6 +56,10 @@ pub struct Keyring {
     pub pgp: Vec<SignedSecretKey>,
     pub pgp_known: Vec<SignedPublicKey>,
     pub smime: Vec<smime::Identity>,
+    /// Autorités reconnues par le système, pour S/MIME.
+    pub issuers: Option<Arc<dyn issuers::Issuers>>,
+    /// Demander aussi à l'autorité si le certificat est révoqué.
+    pub online: bool,
 }
 
 pub struct Opened {
@@ -251,6 +260,7 @@ fn judge(
     let (info, late) = match v {
         Verdict::Good(i) => (i, false),
         Verdict::Expired(i) => (i, true),
+        Verdict::Misused(i) => (i, false),
         Verdict::Bad => return (Trust::Invalid, None),
         Verdict::NoKey => return (Trust::Unknown, None),
     };
@@ -260,6 +270,9 @@ fn judge(
     }
     if late {
         return (Trust::Expired, some);
+    }
+    if matches!(v, Verdict::Misused(_)) {
+        return (Trust::Purpose, some);
     }
     if own.contains(&info.fingerprint) {
         return (Trust::Known, some);
@@ -296,6 +309,7 @@ pub fn open(raw: &[u8], ring: &Keyring, known: &[ContactKey], own: &[String]) ->
         signer: vec![],
         fingerprint: String::new(),
         issuer: String::new(),
+        authority: Authority::Unchecked,
         error: None,
     };
     let mut current = raw.to_vec();
@@ -336,8 +350,15 @@ pub fn open(raw: &[u8], ring: &Keyring, known: &[ContactKey], own: &[String]) ->
             security.signer = i.emails.clone();
             security.fingerprint = i.fingerprint.clone();
             security.issuer = i.issuer.clone();
-            if let Some(der) = cert.filter(|_| matches!(trust, Trust::New | Trust::Changed)) {
-                found = Some((i, BASE64_STANDARD.encode(der)));
+            if let (Some(c), Some(issuers), Verdict::Good(_)) = (&cert, &ring.issuers, v) {
+                // Notre propre certificat : rien à demander à l'autorité.
+                let online = ring.online && !own.contains(&i.fingerprint);
+                security.authority = issuers.check(&c.der, &c.others, online);
+            }
+            if security.authority == Authority::Revoked && trust != Trust::Mismatch {
+                security.trust = Trust::Expired;
+            } else if let Some(c) = cert.filter(|_| matches!(trust, Trust::New | Trust::Changed)) {
+                found = Some((i, BASE64_STANDARD.encode(c.der)));
             }
         }
     }
@@ -365,7 +386,7 @@ struct Layer {
     entity: Vec<u8>,
     sealed: bool,
     verdict: Option<Verdict>,
-    cert: Option<Vec<u8>>,
+    cert: Option<smime::Signer>,
 }
 
 fn peel(form: Shape, raw: &[u8], ring: &Keyring, keys: &[SignedPublicKey]) -> Result<Layer> {
@@ -450,11 +471,31 @@ fn base64_lines(data: &[u8]) -> String {
     out
 }
 
-/// Signe, ou signe et chiffre, un message déjà construit. Les en-têtes d'adresse et l'objet
-/// restent lisibles : les serveurs en ont besoin.
+/// Annonce que l'objet du message se trouve dans la partie chiffrée, comme le font Thunderbird et
+/// Enigmail : sans ce paramètre, ils garderaient l'objet de remplacement.
+fn announce(content: &[u8]) -> Vec<u8> {
+    let (kind, rest) = split_headers(content, |n| n == "content-type");
+    let mut out = kind.trim_ascii_end().to_vec();
+    out.extend_from_slice(b";\r\n protected-headers=\"v1\"\r\n");
+    out.extend(rest);
+    out
+}
+
+/// Signe, ou signe et chiffre, un message déjà construit. Les en-têtes d'adresse restent
+/// lisibles : les serveurs en ont besoin. L'objet, lui, est chiffré avec OpenPGP ; avec S/MIME il
+/// reste lisible, car Outlook et Apple Mail ne montreraient que l'objet de remplacement.
 pub fn protect(raw: &[u8], how: Protect, lock: &Lock<'_>, nonce: &str) -> Result<Vec<u8>> {
     let end = head_end(raw);
-    let (mut entity, outer) = split_headers(&raw[..end], |n| n.starts_with("content-"));
+    let (mut entity, mut outer) = split_headers(&raw[..end], |n| n.starts_with("content-"));
+    if matches!((how, lock), (Protect::Encrypt, Lock::Pgp { .. })) {
+        let (subject, rest) = split_headers(&outer, |n| n == "subject");
+        if !subject.is_empty() {
+            entity = announce(&entity);
+            entity.extend(subject);
+            outer = rest;
+            outer.extend_from_slice(b"Subject: ...\r\n");
+        }
+    }
     entity.extend_from_slice(b"\r\n");
     entity.extend_from_slice(&raw[end..]);
     let entity = crlf(&entity);
@@ -502,7 +543,7 @@ pub fn protect(raw: &[u8], how: Protect, lock: &Lock<'_>, nonce: &str) -> Result
                  Content-Disposition: attachment; filename=\"smime.p7s\"\r\n\r\n{}",
                 base64_lines(&smime::sign(&entity, me)?)
             );
-            let whole = signed("sha-256", "application/pkcs7-signature", sig);
+            let whole = signed(me.micalg()?, "application/pkcs7-signature", sig);
             if how == Protect::Sign {
                 out.extend(whole);
             } else {

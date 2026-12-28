@@ -30,6 +30,12 @@ use crate::{
 };
 
 const BODY_CACHE: usize = 48 << 20;
+/// Texte des messages chiffrés déjà ouverts, pour y chercher. En mémoire seulement.
+const SEALED_CACHE: usize = 8 << 20;
+/// Messages chiffrés examinés au plus par dossier, et leur taille.
+const MAX_SEALED: usize = 100;
+const MAX_SEALED_SIZE: u32 = 4 << 20;
+const MAX_SEALED_TEXT: usize = 256 << 10;
 /// En dessous, télécharger tout d'un coup est plus rapide que d'interroger la structure.
 const SMALL: u32 = 384 << 10;
 const FOLDERS_TTL: Duration = Duration::from_secs(300);
@@ -112,6 +118,8 @@ pub struct MailService {
     live: Mutex<HashMap<String, Arc<Live>>>,
     folders: Mutex<Folders>,
     bodies: Mutex<Weighted<MsgRef, Arc<Loaded>>>,
+    sealed: Mutex<Weighted<MsgRef, Arc<Sealed>>>,
+    pub(crate) issuers: Option<Arc<dyn crypto::issuers::Issuers>>,
     store: Option<Store>,
     tops: Mutex<HashMap<Source, Top>>,
     contacts: Mutex<HashMap<String, Vec<Person>>>,
@@ -125,6 +133,24 @@ pub struct MailService {
     pub(crate) due: AsyncMutex<()>,
     /// Client sans redirection, pour les adresses venues d'un mail.
     pub(crate) direct: reqwest::Client,
+}
+
+/// Message chiffré tel que la recherche le voit, en minuscules.
+struct Sealed {
+    subject: String,
+    text: String,
+}
+
+impl Sealed {
+    fn matches(&self, q: &Query) -> bool {
+        let has = |hay: &str, words: &str| {
+            words
+                .to_lowercase()
+                .split_whitespace()
+                .all(|w| hay.contains(w))
+        };
+        has(&self.text, &q.text) && has(&self.text, &q.body) && has(&self.subject, &q.subject)
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -199,6 +225,8 @@ impl MailService {
             live: Mutex::default(),
             folders: Mutex::default(),
             bodies: Mutex::new(Weighted::new(BODY_CACHE)),
+            sealed: Mutex::new(Weighted::new(SEALED_CACHE)),
+            issuers: None,
             store: None,
             tops: Mutex::default(),
             contacts: Mutex::default(),
@@ -217,6 +245,13 @@ impl MailService {
         let limits = Self::limits(&self.config.get().settings);
         self.store = Store::open(dir.into(), self.secrets.as_ref(), limits).ok();
         self.tidy();
+        self
+    }
+
+    /// Liste des autorités de certification du système, pour S/MIME.
+    #[must_use]
+    pub fn with_issuers(mut self, issuers: Arc<dyn crypto::issuers::Issuers>) -> Self {
+        self.issuers = Some(issuers);
         self
     }
 
@@ -353,6 +388,7 @@ impl MailService {
     /// Oublie les messages ouverts : une clé ajoutée ou retirée change ce qu'ils montrent.
     pub(crate) fn forget_bodies(&self) {
         lock(&self.bodies).retain(|_| false);
+        lock(&self.sealed).retain(|_| false);
     }
 
     // ---- Correspondants ----------------------------------------------------------------
@@ -629,6 +665,10 @@ impl MailService {
             if !settings.watched.contains(s) && !s.folder.eq_ignore_ascii_case("INBOX") {
                 self.drop_mark(s);
             }
+        }
+        // Les messages déjà ouverts ont été jugés avec l'ancien réglage.
+        if self.config.get().settings.check_revocation != settings.check_revocation {
+            self.forget_bodies();
         }
         self.config.update(|c| {
             c.settings = settings;
@@ -1071,8 +1111,85 @@ impl MailService {
         })
     }
 
+    /// Messages chiffrés qui correspondent : le serveur ne peut pas y chercher à notre place.
+    async fn sealed(&self, source: &Source, q: &Query) -> Result<Vec<u32>> {
+        let filled = [&q.text, &q.body, &q.subject]
+            .iter()
+            .any(|s| !s.trim().is_empty());
+        if !q.sealed || !filled || !self.can_open() {
+            return Ok(vec![]);
+        }
+        let others = Query {
+            text: String::new(),
+            body: String::new(),
+            subject: String::new(),
+            ..q.clone()
+        };
+        let mut lease = self.lease(&source.account, Some(&source.folder)).await?;
+        let mut tokens = vec![imap::sealed()];
+        tokens.extend(imap::criteria(&others, lease.conn.caps.gmail)?);
+        let mut uids = lease.conn.search(&tokens).await?;
+        uids.truncate(MAX_SEALED);
+        let rows = self.rows_by_uid(&mut lease.conn, source, &uids).await?;
+        lease.done();
+        let mut out = vec![];
+        // Peu à la fois : chacun peut demander un téléchargement et un calcul de clé.
+        for group in rows.chunks(3) {
+            let found = join_all(group.iter().map(async |r| {
+                let m = at(r);
+                let known = lock(&self.sealed).get(&m);
+                let text = match known {
+                    Some(t) => t,
+                    None if r.size > MAX_SEALED_SIZE => return None,
+                    None => self.reveal(&m).await?,
+                };
+                text.matches(q).then_some(r.uid)
+            }))
+            .await;
+            out.extend(found.into_iter().flatten());
+        }
+        Ok(out)
+    }
+
+    /// Texte d'un message chiffré, retenu en mémoire pour les recherches suivantes.
+    async fn reveal(&self, m: &MsgRef) -> Option<Arc<Sealed>> {
+        let l = self.load(m).await.ok()?;
+        if !l
+            .security
+            .as_ref()
+            .is_some_and(|s| s.encrypted && s.error.is_none())
+        {
+            return None;
+        }
+        let people = std::iter::once(&l.row.from)
+            .chain(&l.row.to)
+            .chain(&l.row.cc);
+        let people: String = people
+            .map(|p| format!("{} {}\n", p.name, p.email))
+            .collect();
+        let mut text = format!("{}\n{people}{}", l.row.subject, l.plain()).to_lowercase();
+        let mut end = text.len().min(MAX_SEALED_TEXT);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        let s = Arc::new(Sealed {
+            subject: l.row.subject.to_lowercase(),
+            text,
+        });
+        let weight = s.subject.len() + s.text.len() + 128;
+        lock(&self.sealed).insert(m.clone(), s.clone(), weight);
+        Some(s)
+    }
+
     async fn part(&self, c: &Cursor, query: &Query, filter: &Filter, limit: usize) -> Result<Part> {
         let source = c.source.clone();
+        // Avant de prendre une connexion : cette recherche en demande elle-même.
+        let sealed = if c.before == u32::MAX {
+            self.sealed(&source, query).await.unwrap_or_default()
+        } else {
+            vec![]
+        };
         let mut lease = self.lease(&source.account, Some(&source.folder)).await?;
         let conn = &mut lease.conn;
         let first = c.before == u32::MAX;
@@ -1128,14 +1245,18 @@ impl MailService {
             });
         }
         let tokens = imap::criteria(query, conn.caps.gmail)?;
-        let key = format!("{tokens:?}");
+        let key = format!("{tokens:?}{}", query.sealed);
         let cached = lock(&self.folders)
             .peek(&source)
             .and_then(|f| f.searches.get(&key).cloned());
         let uids = match cached {
-            Some(u) => u,
-            None => {
-                let found = Arc::new(conn.search(&tokens).await?);
+            Some(u) if sealed.iter().all(|x| u.contains(x)) => u,
+            _ => {
+                let mut found = conn.search(&tokens).await?;
+                found.extend(sealed);
+                found.sort_unstable_by(|a, b| b.cmp(a));
+                found.dedup();
+                let found = Arc::new(found);
                 let mut folders = lock(&self.folders);
                 let state = folders.entry(&source);
                 if state.searches.len() >= 8 {
@@ -1388,8 +1509,16 @@ impl MailService {
             .and_then(|f| f.rows.get(&m.uid).cloned());
         let known = live.or_else(|| self.top(&source)?.rows.into_iter().find(|r| r.uid == m.uid));
         if let Some(r) = known {
+            // Objet chiffré : celui de la liste n'est qu'un remplaçant. Le vrai reste hors du cache.
+            let sealed = view.security.as_ref().is_some_and(|s| s.encrypted);
+            let subject = if sealed {
+                view.row.subject
+            } else {
+                r.subject.clone()
+            };
             view.row = Row {
                 has_attachments: view.row.has_attachments,
+                subject,
                 ..r
             };
         }
@@ -1401,7 +1530,47 @@ impl MailService {
         if !own {
             view.lookalike = privacy::lookalike(&view.row.from, &self.all_contacts());
         }
+        // Dans un brouillon, la demande est la nôtre. Un expéditeur usurpé n'aura pas de réponse.
+        let refused = own || view.row.receipt_sent || view.row.is_list || loaded.forged();
+        if refused && !view.row.draft {
+            view.receipt = None;
+        }
         Ok(view)
+    }
+
+    /// Répond à une demande de confirmation de lecture, ou l'écarte pour de bon.
+    pub async fn answer_receipt(&self, m: &MsgRef, send: bool) -> Result<()> {
+        if send {
+            let view = self.message(m, false).await?;
+            let to = view
+                .receipt
+                .filter(|_| !view.row.draft)
+                .ok_or_else(|| Error::NotFound("cette demande de confirmation".into()))?;
+            let account = self.config.account(&m.account)?;
+            let ours = |e: &str| {
+                std::iter::once(&account.email)
+                    .chain(&account.aliases)
+                    .any(|a| a.eq_ignore_ascii_case(e))
+            };
+            let row = self.row(m).await?;
+            let from = row.to.iter().chain(&row.cc).find(|p| ours(&p.email));
+            let from = from.map_or(account.email.clone(), |p| p.email.clone());
+            let mut built = compose::receipt(&account, &from, &to, &row)?;
+            let cred = self.credential(&account).await?;
+            let sent = compose::send(&account, &cred, &built).await;
+            // La norme veut un expéditeur vide ; des fournisseurs le refusent.
+            if matches!(sent, Err(Error::Smtp(_))) {
+                built.name_sender(&from)?;
+                compose::send(&account, &cred, &built).await?;
+            } else {
+                sent?;
+            }
+        }
+        // Un serveur sans mots-clés ne retient pas la réponse : ce n'est pas un échec d'envoi.
+        let kept = self
+            .mark(std::slice::from_ref(m), mime::RECEIPT_SENT, true)
+            .await;
+        if send { Ok(()) } else { kept }
     }
 
     /// Ligne d'un message, relue au serveur si elle n'est pas connue.
@@ -1540,6 +1709,7 @@ impl MailService {
             "seen" => "\\Seen",
             "flagged" => "\\Flagged",
             "answered" => "\\Answered",
+            mime::RECEIPT_SENT => mime::RECEIPT_SENT,
             tag => imap::keyword(tag)?,
         };
         let sign = if on { '+' } else { '-' };
@@ -1554,6 +1724,7 @@ impl MailService {
                 "seen" => r.seen = on,
                 "flagged" => r.flagged = on,
                 "answered" => r.answered = on,
+                mime::RECEIPT_SENT => r.receipt_sent = on,
                 tag => {
                     r.tags.retain(|t| t != tag);
                     if on {
@@ -1626,8 +1797,10 @@ impl MailService {
         }
         let gone: HashSet<u32> = uids.iter().copied().collect();
         self.edit_top(&source, |rows| rows.retain(|r| !gone.contains(&r.uid)));
-        lock(&self.bodies)
-            .retain(|k| k.account != account || k.folder != folder || !uids.contains(&k.uid));
+        let kept =
+            |k: &MsgRef| k.account != account || k.folder != folder || !uids.contains(&k.uid);
+        lock(&self.bodies).retain(kept);
+        lock(&self.sealed).retain(kept);
     }
 
     /// Déplace vers un dossier du même compte.

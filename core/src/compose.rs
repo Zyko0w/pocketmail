@@ -44,6 +44,8 @@ pub struct Draft {
     pub draft: Option<MsgRef>,
     /// Signer, ou signer et chiffrer.
     pub protect: Protect,
+    /// Demander une confirmation de lecture.
+    pub receipt: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -92,6 +94,22 @@ fn list(people: &[Person]) -> Result<Addr<'static>> {
 pub struct Built {
     pub raw: Vec<u8>,
     pub envelope: Option<Envelope>,
+}
+
+impl Built {
+    /// Remplace l'expéditeur vide d'une confirmation par le nôtre.
+    pub fn name_sender(&mut self, from: &str) -> Result<()> {
+        let from: Address = from
+            .parse()
+            .map_err(|_| Error::invalid("Adresse d'expédition invalide."))?;
+        if let Some(e) = &self.envelope {
+            self.envelope = Some(
+                Envelope::new(Some(from), e.to().to_vec())
+                    .map_err(|e| Error::invalid(e.to_string()))?,
+            );
+        }
+        Ok(())
+    }
 }
 
 /// Construit le message. `sending` exige un destinataire et omet la copie cachée des en-têtes.
@@ -147,6 +165,12 @@ pub fn build(account: &Account, d: &Draft, files: Vec<File>, sending: bool) -> R
     if !sending && !d.bcc.is_empty() {
         m = m.bcc(list(&d.bcc)?);
     }
+    if d.receipt {
+        m = m.header(
+            "Disposition-Notification-To",
+            Addr::from(sender.to_string()),
+        );
+    }
     let id = |s: &String| clean(s).replace(['<', '>', ' '], "");
     if let Some(r) = &d.in_reply_to {
         m = m.in_reply_to(id(r));
@@ -157,6 +181,57 @@ pub fn build(account: &Account, d: &Draft, files: Vec<File>, sending: bool) -> R
     Ok(Built {
         raw: m.write_to_vec()?,
         envelope,
+    })
+}
+
+/// Confirmation de lecture (RFC 8098), envoyée après accord. Elle ne dit rien d'autre que « lu ».
+pub fn receipt(account: &Account, from: &str, to: &str, read: &crate::model::Row) -> Result<Built> {
+    let parse = |e: &str| {
+        address(&Person {
+            name: String::new(),
+            email: e.into(),
+        })
+    };
+    let (from, to) = (parse(from)?, parse(to)?);
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(|e| Error::invalid(e.to_string()))?;
+    let nonce: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+    let id: String = clean(&read.message_id)
+        .chars()
+        .filter(|c| c.is_ascii_graphic() && !matches!(c, '<' | '>'))
+        .collect();
+    let subject = clean(&read.subject);
+    let text = format!(
+        "Votre message « {subject} » a été affiché.\r\n\r\nCela ne garantit pas qu'il a été lu ou compris.\r\n"
+    );
+    let original = if id.is_empty() {
+        String::new()
+    } else {
+        format!("Original-Message-ID: <{id}>\r\n")
+    };
+    let facts = format!(
+        "Final-Recipient: rfc822;{from}\r\n{original}Disposition: manual-action/MDN-sent-manually; displayed\r\n"
+    );
+    let mut m = MessageBuilder::new()
+        .message_id(format!("{nonce}@{}", provider::domain_of(from.as_ref())?))
+        .from((clean(&account.name), from.to_string()))
+        .to(to.to_string())
+        .subject(format!("Lu : {subject}"))
+        .body(MimePart::new(
+            mail_builder::headers::content_type::ContentType::new("multipart/report")
+                .attribute("report-type", "disposition-notification"),
+            vec![
+                MimePart::new("text/plain; charset=utf-8", text),
+                MimePart::new("message/disposition-notification", facts),
+            ],
+        ));
+    if !id.is_empty() {
+        m = m.in_reply_to(id);
+    }
+    Ok(Built {
+        raw: m.write_to_vec()?,
+        // Sans expéditeur d'enveloppe : une erreur de livraison ne doit pas créer de boucle.
+        envelope: Some(Envelope::new(None, vec![to]).map_err(|e| Error::invalid(e.to_string()))?),
     })
 }
 

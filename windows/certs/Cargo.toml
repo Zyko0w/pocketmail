@@ -1,0 +1,17 @@
+[package]
+name = "pocketmail-certs"
+description = "Autorités de certification reconnues par Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+# Avec le pont Android, seule crate autorisée à utiliser `unsafe` : l'interface de Windows l'impose.
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+undocumented_unsafe_blocks = "warn"
+
+[target.'cfg(windows)'.dependencies]
+pocketmail-core = { path = "../../core" }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }

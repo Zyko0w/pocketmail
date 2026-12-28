@@ -24,7 +24,7 @@ import kotlinx.serialization.Serializable
 /** Réglages complets : ceux qui ne servent qu'au PC sont relus et renvoyés tels quels. */
 @Serializable data class Settings(
     val theme: String = "system", val density: String = "comfortable", val layout: String = "columns", val threads: Boolean = true,
-    val remoteImages: Boolean = false, val trustedSenders: List<String> = emptyList(), val markReadSecs: Int = 1, val undoSendSecs: Int = 10,
+    val remoteImages: Boolean = false, val checkRevocation: Boolean = false, val trustedSenders: List<String> = emptyList(), val markReadSecs: Int = 1, val undoSendSecs: Int = 10,
     val notifications: Boolean = true, val saveBattery: Boolean = false, val closeToTray: Boolean = true, val googleClientId: String = "", val microsoftClientId: String = "",
     val mcp: Mcp = Mcp(), val tags: List<Tag> = emptyList(), val templates: List<Template> = emptyList(),
     val favorites: List<Source> = emptyList(), val watched: List<Source> = emptyList(), val keepDays: Int = 7, val keepMb: Int = 200,
@@ -33,10 +33,10 @@ import kotlinx.serialization.Serializable
 
 /** Clé de chiffrement, à soi ou à un correspondant. */
 @Serializable data class Key(val email: String, val scheme: String, val fingerprint: String, val issuer: String = "", val expires: Long? = null, val verified: Boolean = false)
-@Serializable data class Possible(val sign: Boolean = false, val encrypt: Boolean = false, val missing: List<String> = emptyList())
+@Serializable data class Possible(val sign: Boolean = false, val encrypt: Boolean = false, val scheme: String? = null, val missing: List<String> = emptyList())
 @Serializable data class Seal(
     val scheme: String, val encrypted: Boolean = false, val trust: String = "none", val signer: List<String> = emptyList(), val fingerprint: String = "",
-    val issuer: String = "", val error: String? = null,
+    val issuer: String = "", val authority: String = "unchecked", val error: String? = null,
 )
 @Serializable data class Sender(
     val from: Person, val count: Int, val unread: Int = 0, val size: Long = 0, val last: Long = 0, val isList: Boolean = false, val sample: MsgRef,
@@ -90,6 +90,8 @@ import kotlinx.serialization.Serializable
     val references: List<String> = emptyList(), val messageId: String = "", val replyTo: List<Person> = emptyList(), val html: String? = null,
     val text: String = "", val attachments: List<Attachment> = emptyList(), val blockedImages: Int = 0, val unsubscribe: Unsubscribe? = null,
     val dmarc: String? = null, val bcc: List<Person> = emptyList(), val lookalike: String? = null, val security: Seal? = null, val seen: Boolean = false, val invite: Invite? = null,
+    /** Objet véritable ; dans la liste, celui d'un message chiffré n'est qu'un remplaçant. */
+    val subject: String = "", val receipt: String? = null,
 )
 
 /** Date telle qu'écrite dans l'invitation ; sans fuseau, c'est l'heure du lecteur. */
@@ -101,7 +103,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable data class Query(
     val text: String = "", val from: String = "", val to: String = "", val subject: String = "", val unread: Boolean = false,
-    val flagged: Boolean = false, val attachments: Boolean = false, val tag: String = "",
+    val flagged: Boolean = false, val attachments: Boolean = false, val tag: String = "", val sealed: Boolean = false,
 )
 @Serializable data class Cursor(val source: Source, val before: Long)
 @Serializable data class SourceError(val account: String, val code: String, val message: String)
@@ -120,7 +122,7 @@ import kotlinx.serialization.Serializable
     val subject: String = "", val html: String = "", val inReplyTo: String? = null, val references: List<String> = emptyList(),
     val forwarded: List<Forwarded> = emptyList(), val replied: MsgRef? = null, val draft: MsgRef? = null,
     /** `none`, `sign` ou `encrypt` (qui signe aussi). */
-    val protect: String = "none",
+    val protect: String = "none", val receipt: Boolean = false,
 )
 @Serializable data class Event(
     val type: String, val account: String, val rows: List<Row> = emptyList(), val online: Boolean = true, val code: String? = null, val message: String? = null,

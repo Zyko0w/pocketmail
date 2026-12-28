@@ -65,17 +65,6 @@ fun browse(context: Context, s: State, url: String) {
     }
 }
 
-/** Ce que vaut la signature, et s'il faut s'en méfier. */
-private val SEALS = mapOf(
-    "verified" to ("Signature vérifiée. Vous avez contrôlé la clé de cet expéditeur." to false),
-    "known" to ("Signature valable, avec la même clé que d’habitude." to false),
-    "new" to ("Signature valable. C’est la première fois que cette clé est vue pour cette adresse." to false),
-    "changed" to ("Cet expéditeur utilise une nouvelle clé. Demandez-lui de vive voix si c’est normal : un imposteur ferait pareil." to true),
-    "expired" to ("Signature faite avec une clé expirée ou révoquée." to true),
-    "mismatch" to ("Signé par quelqu’un d’autre que l’expéditeur affiché." to true),
-    "unknown" to ("Signé, mais vous n’avez pas la clé pour vérifier." to false),
-    "invalid" to ("Signature fausse : ce message a été modifié en route, ou son expéditeur est faux." to true),
-)
 private val KEY_FILE = Regex(".*\\.(asc|gpg|pgp|cer|crt)", RegexOption.IGNORE_CASE)
 
 @Composable
@@ -91,6 +80,8 @@ fun ReadScreen(s: State, row: Row) {
     var saving by remember { mutableStateOf<Attachment?>(null) }
     val account = s.account(row.account)
     val sealed = m?.security?.takeIf { it.encrypted }
+    // Objet chiffré : celui de la liste n'est qu'un remplaçant.
+    val real = if (sealed != null) row.copy(subject = m?.subject.orEmpty()) else row
     // Message chiffré : jamais d'image distante sans accord, et aucune avec S/MIME.
     val allowed = if (sealed != null) images && sealed.scheme == "pgp" else images || s.config.settings.remoteImages || s.config.settings.trustedSenders.any { it.equals(row.from.email, true) }
 
@@ -127,7 +118,7 @@ fun ReadScreen(s: State, row: Row) {
         if (r.url != null) browse(r.url) else s.say(Notice("Désabonnement demandé"))
     }
     fun answer(mode: String) {
-        val (draft, quote) = reply(row, m ?: return, mode, account ?: return)
+        val (draft, quote) = reply(real, m ?: return, mode, account ?: return)
         s.open(Screen.Write(draft, s.signature(account), quote, sign = account?.signatureHtml.orEmpty()))
     }
 
@@ -139,7 +130,7 @@ fun ReadScreen(s: State, row: Row) {
         }
         HorizontalDivider(color = c.border)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(12.dp)) {
-            Text(row.title, fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold)
+            Text(real.title, fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Bold)
             Row(Modifier.fillMaxWidth().clickable { details = !details }, Arrangement.spacedBy(12.dp)) {
                 Box(Modifier.size(40.dp).clip(radius).background(tint(account?.color).copy(alpha = .22f)), Alignment.Center) { Text(row.from.who.take(1).uppercase(), fontFamily = Mono, fontWeight = FontWeight.SemiBold) }
                 Column(Modifier.weight(1f)) {
@@ -156,9 +147,9 @@ fun ReadScreen(s: State, row: Row) {
             else {
                 if (msg.dmarc == "fail") Note(Icons.warning, "Expéditeur non authentifié : l’adresse affichée est peut-être usurpée. Ne donnez aucune information.", bad = true)
                 msg.security?.let { x ->
-                    val (words, bad) = SEALS[x.trust] ?: ("" to false)
-                    Note(if (x.error != null) Icons.warning else if (x.encrypted) Icons.lock else Icons.seal, listOf(if (x.encrypted) "Message chiffré." else "", x.error ?: words).filter { it.isNotEmpty() }.joinToString(" "), bad = bad || x.error != null) {
-                        if (x.trust == "changed") TextButton({
+                    val (words, bad, accept) = sealWords(x)
+                    Note(if (x.error != null) Icons.warning else if (x.encrypted) Icons.lock else Icons.seal, listOf(if (x.encrypted) "Message chiffré." else "", words).filter { it.isNotEmpty() }.joinToString(" "), bad = bad) {
+                        if (accept) TextButton({
                             s.ask = Ask("Accepter la nouvelle clé ?", "Empreinte : ${spell(x.fingerprint)}. Comparez-la avec votre correspondant, par téléphone par exemple.", "Accepter", danger = true) {
                                 s.run { s.api.raw("accept_key") { arg("message", row.ref) }; round++; s.say(Notice("Nouvelle clé enregistrée")) }
                             }
@@ -167,6 +158,17 @@ fun ReadScreen(s: State, row: Row) {
                     }
                 }
                 if (msg.lookalike != null) Note(Icons.warning, "Attention, ce n’est peut-être pas votre contact habituel. Vous écrivez d’ordinaire à ${msg.lookalike} ; ce mail vient de ${row.from.email}.", bad = true)
+                if (msg.receipt != null && !row.draft) Note(Icons.envelopeOpen, "L’expéditeur demande une confirmation de lecture. Elle dirait à ${msg.receipt} que ce mail a été ouvert, et quand.") {
+                    fun answer(send: Boolean) = s.run {
+                        s.api.raw("answer_receipt") { arg("message", row.ref); arg("send", send) }
+                        m = msg.copy(receipt = null)
+                        if (send) s.say(Notice("Confirmation envoyée"))
+                    }
+                    Row {
+                        TextButton({ answer(true) }) { Text("Envoyer", color = c.accentText) }
+                        TextButton({ answer(false) }) { Text("Ignorer", color = c.accentText) }
+                    }
+                }
                 if (msg.blockedImages > 0 && !allowed && sealed?.scheme != "smime") Note(Icons.image, "Images distantes bloquées : elles indiquent à l’expéditeur que vous avez lu ce mail.") {
                     Row {
                         TextButton({ images = true }) { Text("Afficher", color = c.accentText) }

@@ -18,8 +18,8 @@ class TextTest {
     }
 
     @Test fun recherche() {
-        assertEquals(Query(text = "facture eau", from = "Zoé M", attachments = true), query("facture de:\"Zoé M\" avec:pj eau", "all"))
-        assertEquals(Query(text = "http://x.fr", unread = true), query("http://x.fr est:non-lu", "all"))
+        assertEquals(Query(text = "facture eau", from = "Zoé M", attachments = true, sealed = true), query("facture de:\"Zoé M\" avec:pj eau", "all"))
+        assertEquals(Query(text = "http://x.fr", unread = true, sealed = true), query("http://x.fr est:non-lu", "all"))
         assertEquals(Query(flagged = true), query("", "flagged"))
     }
 
@@ -51,6 +51,16 @@ class TextTest {
         val (fwd, text) = reply(row(1), Message(text = "<script>", attachments = listOf(Attachment("2", "a.pdf", "application/pdf", 3), Attachment("3", "logo", "image/png", 3, inline = true))), "forward", me)
         assertEquals(listOf("2"), fwd.forwarded.map { it.part })
         assertTrue(fwd.to.isEmpty() && text.contains("&lt;script&gt;") && !text.contains("<script>"))
+    }
+
+    @Test fun signatures() {
+        fun words(trust: String, authority: String, error: String? = null) = sealWords(Seal("smime", trust = trust, issuer = "Autorité X", authority = authority, error = error)).let { it.bad to it.accept }
+        assertEquals(false to false, words("new", "recognized"))
+        assertEquals(true to true, words("new", "unknown"))
+        assertEquals(false to true, words("changed", "recognized"))
+        assertEquals(true to true, words("changed", "unknown"))
+        for (t in listOf("invalid", "mismatch", "expired", "purpose")) assertEquals(t, true to false, words(t, "recognized"))
+        assertEquals(true to false, words("verified", "recognized", "Illisible."))
     }
 
     @Test fun nomsDeFichiers() {

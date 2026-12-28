@@ -3,6 +3,7 @@
   import { api, type ContactKey, type OwnKey, type Scheme } from '../lib/api'
   import { spell } from '../lib/format'
   import { store } from '../lib/store.svelte'
+  import Toggle from './Toggle.svelte'
 
   let own = $state.raw<OwnKey[]>([])
   let contacts = $state.raw<ContactKey[]>([])
@@ -95,6 +96,11 @@
   {:else}<p class="pad muted">Aucune pour l’instant. Elles arrivent avec les messages reçus.</p>{/each}
 </section>
 <button type="button" class="btn ghost start" onclick={add}><Icon name="plus" /> Ajouter une clé depuis un fichier</button>
+
+<section class="card">
+  <h2>Certificats S/MIME</h2>
+  <Toggle title="Demander aux autorités si un certificat est annulé" help="Déconseillé si vous tenez à la discrétion : l’autorité apprend que vous lisez un message signé, et quand." checked={store.settings?.checkRevocation ?? false} onchange={(checkRevocation) => store.saveSettings({ checkRevocation })} />
+</section>
 
 <style>
   .row .truncate { display: block; }

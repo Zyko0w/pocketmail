@@ -75,7 +75,7 @@ jobs:
         working-directory: windows
       - run: npm run build
         working-directory: windows
-      - run: cargo clippy -p pocketmail --all-targets --locked -- -D warnings
+      - run: cargo clippy -p pocketmail -p pocketmail-certs --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
       # Sans clé de signature : seule la publication y a accès, et elle ne compile rien.
       - name: Installateur

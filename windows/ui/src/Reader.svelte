@@ -2,8 +2,8 @@
   import { untrack } from 'svelte'
   import Icon from './lib/Icon.svelte'
   import MailFrame from './MailFrame.svelte'
-  import { api, errorText, type Attachment, type MessageView, type Row, type Trust } from './lib/api'
-  import { escapeHtml, fullDate, full_address, googleEvent, initials, inviteDates, key, ref, replyDraft, shortDate, signatureOf, size, spell, who, type ReplyMode } from './lib/format'
+  import { api, errorText, type Attachment, type MessageView, type Row } from './lib/api'
+  import { escapeHtml, fullDate, full_address, googleEvent, initials, inviteDates, key, ref, replyDraft, sealWords, shortDate, signatureOf, size, spell, who, type ReplyMode } from './lib/format'
   import { store, tagOf } from './lib/store.svelte'
 
   let { dark }: { dark: boolean } = $props()
@@ -38,6 +38,7 @@
     api.message(ref(target), false).then((v) => {
       if (gone) return
       view = v
+      if (v.security?.encrypted) store.reveal(target, v.subject)
       const wait = store.settings?.markReadSecs ?? 1
       if (!v.seen) timer = setTimeout(() => { if (!gone) void store.mark([target], 'seen', true, true) }, wait * 1000)
     }, (e: unknown) => { if (!gone) error = errorText(e) })
@@ -65,7 +66,7 @@
     store.edit({
       draft: {
         account: view.account, from: view.from.email, to: view.to, cc: view.cc, bcc: view.bcc, subject: view.subject, html: view.html ?? '',
-        protect: view.security?.encrypted ? 'encrypt' : 'none', inReplyTo: view.references.at(-1) ?? null, references: view.references, replied: null, draft: ref(view),
+        protect: view.security?.encrypted ? 'encrypt' : 'none', inReplyTo: view.references.at(-1) ?? null, references: view.references, replied: null, draft: ref(view), receipt: view.receipt !== null,
         forwarded: files.map((f) => ({ message: ref(view as MessageView), part: f.part, name: f.name, mime: f.mime }))
       },
       files: []
@@ -127,18 +128,14 @@ ${v.html ?? `<pre>${escapeHtml(v.text)}</pre>`}</body></html>`
   }
   const KEYS = /\.(asc|gpg|pgp|cer|crt)$/i
   const isKey = (f: Attachment): boolean => f.mime === 'application/pgp-keys' || (KEYS.test(f.name) && f.size < 200_000)
-  const SEALS: Record<Trust, [text: string, bad: boolean]> = {
-    none: ['', false],
-    verified: ['Signature vérifiée. Vous avez contrôlé la clé de cet expéditeur.', false],
-    known: ['Signature valable, avec la même clé que d’habitude.', false],
-    new: ['Signature valable. C’est la première fois que cette clé est vue pour cette adresse.', false],
-    changed: ['Cet expéditeur utilise une nouvelle clé. Demandez-lui de vive voix si c’est normal : un imposteur ferait pareil.', true],
-    expired: ['Signature faite avec une clé expirée ou révoquée.', true],
-    mismatch: ['Signé par quelqu’un d’autre que l’expéditeur affiché.', true],
-    unknown: ['Signé, mais vous n’avez pas la clé pour vérifier.', false],
-    invalid: ['Signature fausse : ce message a été modifié en route, ou son expéditeur est faux.', true]
-  }
   const seal = $derived(view?.security ?? null)
+  const words = $derived(seal && sealWords(seal))
+  const answer = (send: boolean): Promise<boolean> => store.run(async () => {
+    if (!row || !view) return
+    await api.answerReceipt(ref(row), send)
+    view = { ...view, receipt: null }
+    if (send) store.toast('Confirmation envoyée')
+  })
   const accept = (): Promise<boolean> => store.run(async () => {
     if (!row || await store.ask({ title: 'Accepter la nouvelle clé ?', text: `Empreinte : ${spell(seal?.fingerprint ?? '')}. Comparez-la avec votre correspondant, par téléphone par exemple.`, ok: 'Accepter', danger: true }) === null) return
     await api.acceptKey(ref(row))
@@ -260,16 +257,22 @@ ${v.html ?? `<pre>${escapeHtml(v.text)}</pre>`}</body></html>`
       {#if view?.dmarc === 'fail'}
         <div class="note bad"><Icon name="warning" /> <span>Expéditeur non authentifié : l’adresse affichée est peut-être usurpée. Ne donnez aucune information.</span></div>
       {/if}
-      {#if seal}
-        <div class={['note', (SEALS[seal.trust][1] || seal.error) && 'bad']} title={seal.fingerprint ? `${seal.signer.join(', ')} · ${seal.issuer} · ${spell(seal.fingerprint)}` : undefined}>
+      {#if seal && words}
+        <div class={['note', words.bad && 'bad']} title={seal.fingerprint ? `${seal.signer.join(', ')} · ${seal.issuer} · ${spell(seal.fingerprint)}` : undefined}>
           <Icon name={seal.error ? 'warning' : seal.encrypted ? 'lock' : 'seal'} />
-          <span>{#if seal.encrypted}<b>Message chiffré.</b>{' '}{/if}{seal.error ?? SEALS[seal.trust][0]}</span>
-          {#if seal.trust === 'changed'}<button type="button" class="btn sm ghost" onclick={accept}>Accepter la clé</button>{/if}
+          <span>{#if seal.encrypted}<b>Message chiffré.</b>{' '}{/if}{words.text}</span>
+          {#if words.accept}<button type="button" class="btn sm ghost" onclick={accept}>Accepter la clé</button>{/if}
           {#if seal.error}<button type="button" class="btn sm ghost" onclick={() => { store.settingsTab = 'keys'; store.screen = 'settings' }}>Mes clés</button>{/if}
         </div>
       {/if}
       {#if view?.lookalike}
         <div class="note bad"><Icon name="warning" /> <span>Attention, ce n’est peut-être pas votre contact habituel. Vous écrivez d’ordinaire à <b>{view.lookalike}</b> ; ce mail vient de <b>{view.from.email}</b>.</span></div>
+      {/if}
+      {#if view?.receipt && !row.draft}
+        <div class="note"><Icon name="checks" /> <span>L’expéditeur demande une confirmation de lecture. Elle dirait à {view.receipt} que ce mail a été ouvert, et quand.</span>
+          <button type="button" class="btn sm ghost" onclick={() => answer(true)}>Envoyer</button>
+          <button type="button" class="btn sm ghost" onclick={() => answer(false)}>Ignorer</button>
+        </div>
       {/if}
       {#if view && view.blockedImages > 0 && !allowed && !(seal?.encrypted && seal.scheme === 'smime')}
         <div class="note">

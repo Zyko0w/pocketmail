@@ -37,7 +37,10 @@ fn store_path() -> PathBuf {
 }
 
 fn open_service() -> Result<MailService> {
-    MailService::open(config_path(), Arc::new(SystemStore))
+    let service = MailService::open(config_path(), Arc::new(SystemStore))?;
+    #[cfg(windows)]
+    let service = service.with_issuers(Arc::new(pocketmail_certs::System));
+    Ok(service)
 }
 
 /// Mode sans fenêtre, lancé par Claude ou une autre IA.

@@ -59,6 +59,13 @@ impl MailService {
             .collect()
     }
 
+    /// Vrai si l'on a de quoi ouvrir un message chiffré.
+    pub(crate) fn can_open(&self) -> bool {
+        self.own_key_names()
+            .iter()
+            .any(|n| self.secrets.get(n).is_ok_and(|k| k.is_some()))
+    }
+
     pub(crate) fn own_key_names(&self) -> Vec<String> {
         self.own_addresses()
             .iter()
@@ -295,6 +302,8 @@ impl MailService {
             .filter(|k| k.scheme == Scheme::Pgp)
             .filter_map(|k| openpgp::public(k.data.as_bytes()).ok())
             .collect();
+        ring.issuers = self.issuers.clone();
+        ring.online = self.config.get().settings.check_revocation;
         Ok(ring)
     }
 
@@ -325,7 +334,10 @@ impl MailService {
         let opened =
             tokio::task::spawn_blocking(move || crypto::open(&bytes, &ring, &known, &own)).await;
         let Ok(Some(o)) = opened else { return l };
-        if let Some(found) = o.found {
+        // Autorité inconnue : n'importe qui a pu fabriquer ce certificat. À l'utilisateur de décider.
+        if let Some(found) = o.found
+            && o.security.authority != Authority::Unknown
+        {
             self.learn_key(&l, found);
         }
         let mut out = match o.raw.and_then(|r| mime::full(l.row.clone(), r)) {
@@ -390,7 +402,7 @@ impl MailService {
                 self.secrets.get(&vault(Scheme::Smime, from))?.is_some(),
             ),
         ];
-        let mut best: Option<Vec<String>> = None;
+        let mut best: Option<(Scheme, Vec<String>)> = None;
         for (scheme, _) in have.iter().filter(|h| h.1) {
             let missing: Vec<String> = to
                 .iter()
@@ -401,14 +413,15 @@ impl MailService {
                 .filter(|e| self.recipient(*scheme, e).is_none())
                 .cloned()
                 .collect();
-            if best.as_ref().is_none_or(|b| missing.len() < b.len()) {
-                best = Some(missing);
+            if best.as_ref().is_none_or(|b| missing.len() < b.1.len()) {
+                best = Some((*scheme, missing));
             }
         }
         Ok(match best {
             None => Possible::default(),
-            Some(missing) => Possible {
+            Some((scheme, missing)) => Possible {
                 sign: true,
+                scheme: Some(scheme),
                 encrypt: missing.is_empty() && !to.is_empty(),
                 missing,
             },

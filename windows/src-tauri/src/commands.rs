@@ -467,6 +467,11 @@ async fn import_attached_key(mail: Mail<'_>, message: MsgRef, part: String) -> R
 }
 
 #[tauri::command]
+async fn answer_receipt(mail: Mail<'_>, message: MsgRef, send: bool) -> Result<()> {
+    mail.answer_receipt(&message, send).await
+}
+
+#[tauri::command]
 async fn accept_key(mail: Mail<'_>, message: MsgRef) -> Result<()> {
     mail.accept_key(&message).await
 }
@@ -769,6 +774,7 @@ pub fn handler() -> impl Fn(tauri::ipc::Invoke) -> bool + Send + Sync + 'static 
         import_contact_key,
         import_attached_key,
         accept_key,
+        answer_receipt,
         verify_contact_key,
         remove_contact_key,
         possible,

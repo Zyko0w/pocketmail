@@ -88,7 +88,7 @@ fun State.resume(r: Row) {
     run {
         val m: Message = api.ask("message") { arg("message", r.ref); arg("images", false) }
         val files = m.attachments.filter { !it.inline }.map { Forwarded(r.ref, it.part, it.name, it.mime) }
-        open(Screen.Write(Draft(r.account, r.from.email, r.to, r.cc, m.bcc, subject = r.subject, inReplyTo = m.references.lastOrNull(), references = m.references, forwarded = files, draft = r.ref, protect = if (m.security?.encrypted == true) "encrypt" else "none"), m.text))
+        open(Screen.Write(Draft(r.account, r.from.email, r.to, r.cc, m.bcc, subject = if (m.security?.encrypted == true) m.subject else r.subject, inReplyTo = m.references.lastOrNull(), references = m.references, forwarded = files, draft = r.ref, protect = if (m.security?.encrypted == true) "encrypt" else "none", receipt = m.receipt != null), m.text))
     }
 }
 
@@ -221,7 +221,7 @@ fun WriteScreen(s: State, start: Screen.Write) {
             val bad = d.protect == "encrypt" && !can.encrypt && can.missing.isNotEmpty()
             Row(Modifier.fillMaxWidth().background(if (bad) c.badSoft else c.soft).padding(16.dp, 9.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Ic(if (d.protect == "encrypt") Icons.lock else Icons.seal, size = 18.dp, tint = if (bad) c.bad else c.accentText)
-                Text(if (d.protect == "sign") "Signé : le destinataire pourra vérifier que ce message vient de vous." else if (bad) "Pas de clé pour ${can.missing.joinToString()}." else "Chiffré et signé. L’objet et les adresses restent lisibles.", fontSize = 13.sp, lineHeight = 18.sp)
+                Text(if (d.protect == "sign") "Signé : le destinataire pourra vérifier que ce message vient de vous." else if (bad) "Pas de clé pour ${can.missing.joinToString()}." else if (can.scheme == "smime") "Chiffré et signé. L’objet et les adresses restent lisibles." else "Chiffré et signé. L’objet aussi est chiffré ; les adresses restent lisibles.", fontSize = 13.sp, lineHeight = 18.sp)
             }
         }
         // Collée au clavier : tout reste sous le pouce pendant la frappe.
@@ -232,6 +232,8 @@ fun WriteScreen(s: State, start: Screen.Write) {
                 DropdownMenu(shield, { shield = false }, containerColor = c.raised) {
                     for ((id, name, icon) in listOf(Triple("encrypt", "Chiffrer et signer", Icons.lock), Triple("sign", "Signer seulement", Icons.seal), Triple("none", "Message ordinaire", Icons.lockOpen)))
                         DropdownMenuItem({ Text(name) }, { protect(id) }, leadingIcon = { Ic(icon) }, trailingIcon = if (d.protect == id) ({ Ic(Icons.check) }) else null)
+                    HorizontalDivider(color = c.border)
+                    DropdownMenuItem({ Text("Confirmation de lecture") }, { d = d.copy(receipt = !d.receipt); dirty = true }, leadingIcon = { Ic(Icons.envelopeOpen) }, trailingIcon = if (d.receipt) ({ Ic(Icons.check) }) else null)
                 }
             }
             DockItem(Icons.clock, "Programmer l’envoi", enabled = !busy, short = "Plus tard") { later = true }

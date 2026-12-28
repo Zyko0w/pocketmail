@@ -15,6 +15,7 @@ use jni::{
 use pocketmail_core::{
     Error, MailService, Result,
     compose::{Draft, File},
+    crypto::issuers::{Issuers, Roots},
     model::*,
     privacy,
     rules::Rule,
@@ -90,6 +91,22 @@ impl SecretStore for Host {
     }
     fn delete(&self, key: &str) -> Result<()> {
         self.ask("delete", key, "").map(drop)
+    }
+}
+
+/// Autorités du téléphone, demandées à Kotlin au premier message S/MIME.
+struct PhoneRoots {
+    host: Arc<Host>,
+    roots: OnceLock<Roots>,
+}
+
+impl Issuers for PhoneRoots {
+    fn check(&self, leaf: &[u8], others: &[Vec<u8>], online: bool) -> Authority {
+        let roots = self.roots.get_or_init(|| {
+            let text = self.host.ask("roots", "", "").ok().flatten();
+            Roots::from_base64(&text.unwrap_or_default())
+        });
+        roots.check(leaf, others, online)
     }
 }
 
@@ -302,6 +319,10 @@ impl Bridge {
                     .await?;
                 reply(s.import_contact_key(&data)?)
             }
+            "answer_receipt" => reply(
+                s.answer_receipt(&arg(&v, "message")?, arg(&v, "send")?)
+                    .await?,
+            ),
             "accept_key" => reply(s.accept_key(&arg(&v, "message")?).await?),
             "verify_contact_key" => reply(s.verify_contact_key(
                 &arg::<String>(&v, "email")?,
@@ -427,7 +448,15 @@ pub extern "system" fn Java_app_pocket_mail_Core_start<'l>(
                 .enable_all()
                 .build()?;
             let store = std::path::Path::new(&path).with_file_name("mails");
-            let service = Arc::new(MailService::open(path, host.clone())?.with_store(store));
+            let issuers = Arc::new(PhoneRoots {
+                host: host.clone(),
+                roots: OnceLock::new(),
+            });
+            let service = Arc::new(
+                MailService::open(path, host.clone())?
+                    .with_store(store)
+                    .with_issuers(issuers),
+            );
             let _ = BRIDGE.set(Bridge {
                 runtime,
                 service,

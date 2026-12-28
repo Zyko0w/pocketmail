@@ -6,7 +6,7 @@ import {
   type MsgRef, type Page, type Pending, type Person, type Picked, type Role, type Row, type Rule, type Settings, type Source, type Tag
 } from './api'
 import type { IconName } from './icons'
-import { emptyDraft, escapeHtml, key, moments, parsePeople, parseSearch, ref, remaining, signatureOf, soonDate } from './format'
+import { emptyDraft, escapeHtml, key, moments, parsePeople, parseSearch, ref, remaining, signatureOf, soonDate, type Sort } from './format'
 
 export type View = { kind: 'role', role: Role } | { kind: 'folder', account: string, path: string }
 export interface Toast { id: number, text: string, bad?: boolean, action?: { label: string, run: () => void } }
@@ -26,6 +26,8 @@ export const folderName = (f: Folder): string => f.role ? ROLE_NAMES[f.role] : f
 const PAGE = 60
 /** Au-delà, une sélection devient lente et risquée : on s'arrête et on le dit. */
 const MAX_PICKED = 2000
+/** Un tri porte sur les messages chargés : on en charge jusque-là. */
+const MAX_SORTED = 1000
 /** Dossiers interrogés au plus par compte quand on cherche partout. */
 const MAX_SEARCHED = 40
 const MAX_COMPOSE = 5
@@ -54,6 +56,9 @@ class Store {
   everywhere = $state(true)
   filter = $state<'all' | 'unread' | 'flagged'>('all')
   listError = $state('')
+  sort = $state<Sort>('date')
+  /** Objets déchiffrés des messages ouverts, pour la liste. En mémoire seulement. */
+  #subjects = new Map<string, string>()
 
   /** Messages dans l'ordre affiché : une conversation repliée ne compte que pour un. */
   order: Row[] = []
@@ -192,6 +197,7 @@ class Store {
     this.screen = 'mail'
     this.search = ''
     this.filter = 'all'
+    this.sort = 'date'
     this.open = null
     this.rows = []
     void this.refresh()
@@ -226,6 +232,8 @@ class Store {
   #query () {
     const q = parseSearch(this.search, this.settings?.tags)
     if (this.filter === 'unread') q.unread = true
+    // Le serveur ne peut pas lire les messages chiffrés : la recherche s'y fait ici.
+    if (q.text || q.body || q.subject) q.sealed = true
     if (this.filter === 'flagged' || (this.view.kind === 'role' && this.view.role === 'flagged')) q.flagged = true
     return q
   }
@@ -245,7 +253,7 @@ class Store {
       }
       const page = await api.list(from, null, query, PAGE)
       if (ticket !== this.#ticket) return
-      this.rows = page.rows
+      this.rows = this.#named(page.rows)
       this.next = page.next
       const alive = new Set(page.rows.map(key))
       for (const k of this.picked) if (!alive.has(k)) this.picked.delete(k)
@@ -254,6 +262,33 @@ class Store {
       if (ticket === this.#ticket) this.listError = errorText(e)
     } finally {
       if (ticket === this.#ticket) this.loading = false
+    }
+    if (this.sort !== 'date' && ticket === this.#ticket) await this.#fill()
+  }
+
+  #named (rows: Row[]): Row[] {
+    if (!this.#subjects.size) return rows
+    return rows.map((r) => { const subject = this.#subjects.get(key(r)); return subject === undefined ? r : { ...r, subject } })
+  }
+
+  /** Un message chiffré vient d'être ouvert : sa ligne prend son véritable objet. */
+  reveal (r: Row, subject: string): void {
+    if (r.subject === subject) return
+    this.#subjects.set(key(r), subject)
+    this.#patch([r], (x) => ({ ...x, subject }))
+  }
+
+  async sortBy (sort: Sort): Promise<void> {
+    this.sort = sort
+    if (sort !== 'date') await this.#fill()
+  }
+
+  /** Charge de quoi rendre le tri utile, sans vider une boîte de dix ans. */
+  async #fill (): Promise<void> {
+    const ticket = this.#ticket
+    while (this.next && this.rows.length < MAX_SORTED && this.sort !== 'date' && ticket === this.#ticket) {
+      if (this.loading) await new Promise((resolve) => setTimeout(resolve, 50))
+      else await this.more(200)
     }
   }
 
@@ -269,7 +304,7 @@ class Store {
       const page = await api.list([], this.next, this.#query(), limit)
       if (ticket !== this.#ticket) return
       const seen = new Set(this.rows.map(key))
-      this.rows = [...this.rows, ...page.rows.filter((r) => !seen.has(key(r)))]
+      this.rows = [...this.rows, ...this.#named(page.rows.filter((r) => !seen.has(key(r))))]
       this.next = remaining(page)
       if (page.errors.length) this.listError = this.#problems(page)
     } catch (e) {

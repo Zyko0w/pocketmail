@@ -253,6 +253,7 @@ pub(crate) mod tests {
             flagged: false,
             answered: false,
             draft: false,
+            receipt_sent: false,
             tags: vec![],
         }
     }

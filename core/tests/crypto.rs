@@ -1,17 +1,19 @@
 //! Compatibilité du chiffrement avec les logiciels de référence : GnuPG et OpenSSL.
 //! Lancement : `POCKETMAIL_LIVE=1 cargo test -p pocketmail-core --test crypto`.
-#![cfg(unix)]
 #![expect(clippy::unwrap_used, reason = "tests")]
 
 use std::{
     io::Write,
     path::Path,
     process::{Command, Stdio},
+    sync::Arc,
 };
 
+#[cfg(unix)]
+use pocketmail_core::{crypto::pgp, model::ContactKey};
 use pocketmail_core::{
-    crypto::{self, Keyring, Lock, Opened, contact, pgp, smime},
-    model::{ContactKey, Protect, Scheme, Trust},
+    crypto::{self, Keyring, Lock, Opened, contact, issuers::Roots, smime},
+    model::{Authority, Protect, Scheme, Trust},
 };
 
 const PLAIN: &str = "From: Bob <bob@x.fr>\r\nTo: Alice <alice@x.fr>\r\nSubject: Secret\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\nRendez-vous =C3=A0 midi\r\n";
@@ -60,12 +62,21 @@ fn text(o: &Opened) -> String {
     m.body_text(0).unwrap().trim().to_string()
 }
 
+#[cfg(unix)]
+fn subject(o: &Opened) -> String {
+    let raw = o.raw.as_ref().unwrap();
+    let m = mail_parser::MessageParser::default().parse(raw).unwrap();
+    m.subject().unwrap().to_string()
+}
+
 /// Partie chiffrée ou signature, extraite d'un message produit par Pocket Mail.
+#[cfg(unix)]
 fn part(raw: &[u8], i: usize) -> Vec<u8> {
     let m = mail_parser::MessageParser::default().parse(raw).unwrap();
     m.parts[i].contents().to_vec()
 }
 
+#[cfg(unix)]
 #[test]
 fn openpgp_with_gnupg() {
     if !live() {
@@ -128,9 +139,13 @@ fn openpgp_with_gnupg() {
         to: vec![alice.clone(), bob.to_public_key()],
     };
     let sealed = crypto::protect(PLAIN.as_bytes(), Protect::Encrypt, &lock, "abc").unwrap();
-    assert!(!String::from_utf8_lossy(&sealed).contains("Rendez-vous"));
+    let seen = String::from_utf8_lossy(&sealed);
+    assert!(!seen.contains("Rendez-vous") && !seen.contains("Secret"));
+    assert!(seen.contains("Subject: ...\r\n"));
     let (out, err) = good(&["--decrypt"], &part(&sealed, 2));
-    assert!(String::from_utf8(out).unwrap().contains("Rendez-vous"));
+    let out = String::from_utf8(out).unwrap();
+    assert!(out.contains("Rendez-vous") && out.contains("Subject: Secret"));
+    assert!(out.contains("protected-headers=\"v1\""));
     assert!(err.contains("Good signature from \"Bob"), "{err}");
 
     // Pocket Mail → GnuPG : seulement signé.
@@ -150,7 +165,7 @@ fn openpgp_with_gnupg() {
     let ring = |keys: Vec<_>| Keyring {
         pgp: vec![bob.clone()],
         pgp_known: keys,
-        smime: vec![],
+        ..Default::default()
     };
     let own = vec![pgp::info(&bob.to_public_key()).fingerprint];
     let o = crypto::open(&sealed, &ring(vec![]), &[], &own).unwrap();
@@ -158,6 +173,7 @@ fn openpgp_with_gnupg() {
         (text(&o).as_str(), o.security.encrypted, o.security.trust),
         ("Rendez-vous à midi", true, Trust::Known)
     );
+    assert_eq!(subject(&o), "Secret");
     let o = crypto::open(
         whole.replace("midi", "minuit").as_bytes(),
         &ring(vec![]),
@@ -571,4 +587,243 @@ fn smime_with_openssl() {
     }
     let closed = crypto::open(&sealed, &Keyring::default(), &[], &[]).unwrap();
     assert!(closed.raw.is_none() && closed.security.error.is_some());
+}
+
+/// Certificats à courbe elliptique, AES-GCM, usage prévu, dates et autorité.
+#[test]
+fn smime_certificates_with_openssl() {
+    if !live() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let ssl = |args: &[&str], input: &[u8]| ok(dir, "openssl", args, input);
+    let write = |name: &str, data: &[u8]| std::fs::write(dir.join(name), data).unwrap();
+    for ca in ["ca", "autre"] {
+        let (key, pem, der) = (
+            format!("{ca}.key"),
+            format!("{ca}.pem"),
+            format!("{ca}.der"),
+        );
+        let subject = format!("/CN={ca}");
+        ssl(
+            &[
+                "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", &subject,
+                "-keyout", &key, "-out", &pem,
+            ],
+            b"",
+        );
+        ssl(&["x509", "-in", &pem, "-outform", "DER", "-out", &der], b"");
+    }
+    write("ca.cnf", b"[ca]\ndefault_ca=c\n[c]\ndatabase=index.txt\nnew_certs_dir=.\nserial=serial\ndefault_md=sha256\npolicy=p\ncertificate=ca.pem\nprivate_key=ca.key\nunique_subject=no\n[p]\ncommonName=supplied\n");
+    write("index.txt", b"");
+    write("serial", b"1000\n");
+    // `openssl ca` accepte une date de début, contrairement aux anciens `openssl x509`.
+    let person = |name: &str, kind: &[&str], purpose: &str, start: &str| {
+        write(
+            "ext",
+            format!("subjectAltName=email:{name}@x.fr\nkeyUsage=digitalSignature,keyEncipherment,keyAgreement\nextendedKeyUsage={purpose}\nsubjectKeyIdentifier=hash\n").as_bytes(),
+        );
+        let (key, csr, pem) = (
+            format!("{name}.key"),
+            format!("{name}.csr"),
+            format!("{name}.pem"),
+        );
+        let mut req = vec![
+            "req", "-new", "-nodes", "-subj", "/CN=x", "-keyout", &key, "-out", &csr, "-newkey",
+        ];
+        req.extend(kind);
+        ssl(&req, b"");
+        ssl(
+            &[
+                "ca",
+                "-batch",
+                "-notext",
+                "-config",
+                "ca.cnf",
+                "-startdate",
+                start,
+                "-enddate",
+                "20491231235959Z",
+                "-in",
+                &csr,
+                "-out",
+                &pem,
+                "-extfile",
+                "ext",
+            ],
+            b"",
+        );
+        let store = ssl(
+            &[
+                "pkcs12",
+                "-export",
+                "-inkey",
+                &key,
+                "-in",
+                &pem,
+                "-certfile",
+                "ca.pem",
+                "-passout",
+                "pass:secret",
+            ],
+            b"",
+        );
+        smime::Identity::import(&store, "secret").unwrap()
+    };
+    let (past, mail) = ("20200101000000Z", "emailProtection");
+    let p256 = &["ec", "-pkeyopt", "ec_paramgen_curve:P-256"];
+    let p384 = &["ec", "-pkeyopt", "ec_paramgen_curve:P-384"];
+    let rsa = person("rsa", &["rsa:2048"], mail, past);
+    let small = person("p256", p256, mail, past);
+    let large = person("p384", p384, mail, past);
+    let web = person("web", p256, "serverAuth", past);
+    let early = person("futur", p256, mail, "20400101000000Z");
+    let der = |i: &smime::Identity| i.certificate().unwrap();
+    for (i, expected) in [
+        (&rsa, true),
+        (&small, true),
+        (&large, true),
+        (&web, false),
+        (&early, false),
+    ] {
+        assert_eq!(smime::info(&der(i)).unwrap().can_encrypt, expected);
+    }
+
+    let root = |name: &str| -> Option<Arc<dyn crypto::issuers::Issuers>> {
+        let ca = std::fs::read(dir.join(format!("{name}.der"))).unwrap();
+        Some(Arc::new(Roots::new(&[ca])))
+    };
+    let judge = |raw: &[u8], ca: &str| {
+        let ring = Keyring {
+            issuers: root(ca),
+            ..Default::default()
+        };
+        let o = crypto::open(raw, &ring, &[], &[]).unwrap();
+        let s = o.security;
+        assert!(s.error.is_none(), "{s:?}");
+        (s.trust, s.authority)
+    };
+    let everyone = || vec![der(&rsa), der(&small), der(&large)];
+    let mut sealed = vec![];
+    for (name, me) in [("rsa", &rsa), ("p256", &small), ("p384", &large)] {
+        let plain = PLAIN.replace("bob@x.fr", &format!("{name}@x.fr"));
+        let lock = Lock::Smime { me, to: everyone() };
+        // Pocket Mail → OpenSSL, signature : usage « courrier » exigé, chaîne vérifiée.
+        let signed = crypto::protect(plain.as_bytes(), Protect::Sign, &lock, "abc").unwrap();
+        write("signe.eml", &signed);
+        ssl(
+            &[
+                "cms",
+                "-verify",
+                "-in",
+                "signe.eml",
+                "-CAfile",
+                "ca.pem",
+                "-purpose",
+                "smimesign",
+            ],
+            b"",
+        );
+        let shown = ssl(
+            &["cms", "-cmsout", "-print", "-noout", "-in", "signe.eml"],
+            b"",
+        );
+        let shown = String::from_utf8_lossy(&shown);
+        assert!(shown.contains("S/MIME Capabilities") && shown.contains("aes-256-cbc"));
+        assert_eq!(judge(&signed, "ca"), (Trust::New, Authority::Recognized));
+        assert_eq!(judge(&signed, "autre"), (Trust::New, Authority::Unknown));
+        let whole = String::from_utf8(signed).unwrap();
+        assert_eq!(
+            judge(whole.replace("midi", "minuit").as_bytes(), "ca"),
+            (Trust::Invalid, Authority::Unchecked)
+        );
+        // Pocket Mail → OpenSSL, chiffré pour les trois.
+        sealed = crypto::protect(plain.as_bytes(), Protect::Encrypt, &lock, "abc").unwrap();
+        // Outlook ne lirait pas un objet chiffré.
+        assert!(String::from_utf8_lossy(&sealed).contains("Subject: Secret"));
+        write("chiffre.eml", &sealed);
+        for to in ["rsa", "p256", "p384"] {
+            let (pem, key) = (format!("{to}.pem"), format!("{to}.key"));
+            let inner = ssl(
+                &[
+                    "cms",
+                    "-decrypt",
+                    "-in",
+                    "chiffre.eml",
+                    "-recip",
+                    &pem,
+                    "-inkey",
+                    &key,
+                ],
+                b"",
+            );
+            assert!(String::from_utf8_lossy(&inner).contains("Rendez-vous"));
+        }
+    }
+    for (me, trust) in [(&web, Trust::Purpose), (&early, Trust::Expired)] {
+        let name = smime::info(&der(me)).unwrap().emails.remove(0);
+        let plain = PLAIN.replace("bob@x.fr", &name);
+        let lock = Lock::Smime { me, to: vec![] };
+        let signed = crypto::protect(plain.as_bytes(), Protect::Sign, &lock, "abc").unwrap();
+        assert_eq!(judge(&signed, "ca"), (trust, Authority::Unchecked));
+        let lock = Lock::Smime {
+            me: &rsa,
+            to: vec![der(me)],
+        };
+        assert!(crypto::protect(plain.as_bytes(), Protect::Encrypt, &lock, "abc").is_err());
+    }
+
+    // OpenSSL → Pocket Mail : tous les chiffrements usuels, pour chaque sorte de clé.
+    write("corps", ENTITY.as_bytes());
+    for (name, me) in [("rsa", rsa), ("p256", small), ("p384", large)] {
+        let ring = Keyring {
+            smime: vec![me],
+            ..Default::default()
+        };
+        assert_eq!(
+            text(&crypto::open(&sealed, &ring, &[], &[]).unwrap()),
+            "Rendez-vous à midi"
+        );
+        let pem = format!("{name}.pem");
+        let mut all = vec![
+            vec!["-aes256"],
+            vec!["-aes128", "-keyid"],
+            vec!["-aes-256-gcm"],
+            vec!["-aes-128-gcm", "-stream"],
+        ];
+        if name != "rsa" {
+            all.push(vec!["-aes256", "-keyopt", "ecdh_kdf_md:sha256"]);
+            all.push(vec!["-aes192", "-keyopt", "ecdh_kdf_md:sha512"]);
+        }
+        for args in all {
+            let mut a = vec![
+                "cms", "-encrypt", "-in", "corps", "-binary", "-outform", "DER", "-recip", &pem,
+            ];
+            a.extend(&args);
+            let der = ssl(&a, b"");
+            let mail = |der: &[u8]| {
+                use base64::Engine;
+                let body = base64::prelude::BASE64_STANDARD.encode(der);
+                format!(
+                    "From: bob@x.fr\r\nContent-Type: application/pkcs7-mime; name=smime.p7m\r\nContent-Transfer-Encoding: base64\r\n\r\n{body}\r\n"
+                )
+            };
+            let o = crypto::open(mail(&der).as_bytes(), &ring, &[], &[]).unwrap();
+            assert_eq!(text(&o), "Rendez-vous à midi", "{name} {args:?}");
+            // Avec GCM, un seul bit changé dans le texte chiffré ou le sceau suffit à tout refuser.
+            if args[0].ends_with("gcm") {
+                let n = der.len();
+                for at in [n - 30, n - 8] {
+                    let mut hurt = der.clone();
+                    hurt[at] ^= 1;
+                    let o = crypto::open(mail(&hurt).as_bytes(), &ring, &[], &[]).unwrap();
+                    assert!(
+                        o.raw.is_none() && o.security.error.is_some(),
+                        "{args:?} {at}"
+                    );
+                }
+            }
+        }
+    }
 }

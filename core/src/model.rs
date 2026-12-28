@@ -148,6 +148,9 @@ pub struct Settings {
     pub layout: String,
     pub threads: bool,
     pub remote_images: bool,
+    /// Demande aux autorités S/MIME si un certificat est révoqué. Elles apprennent alors que le
+    /// message est lu, et quand.
+    pub check_revocation: bool,
     pub trusted_senders: Vec<String>,
     pub mark_read_secs: u32,
     pub undo_send_secs: u32,
@@ -183,6 +186,7 @@ impl Default for Settings {
             layout: "columns".into(),
             threads: true,
             remote_images: false,
+            check_revocation: false,
             trusted_senders: vec![],
             mark_read_secs: 1,
             undo_send_secs: 10,
@@ -248,6 +252,9 @@ pub struct Row {
     pub flagged: bool,
     pub answered: bool,
     pub draft: bool,
+    /// Confirmation de lecture déjà envoyée, ou refusée.
+    #[serde(default)]
+    pub receipt_sent: bool,
     /// Mots-clés IMAP (`$label1`…), compatibles avec les étiquettes Thunderbird.
     pub tags: Vec<String>,
 }
@@ -299,6 +306,8 @@ pub struct MessageView {
     /// Présent si le message est chiffré ou signé.
     pub security: Option<Seal>,
     pub invite: Option<Invite>,
+    /// Adresse qui demande une confirmation de lecture. Rien ne part sans accord.
+    pub receipt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -340,6 +349,25 @@ pub enum Trust {
     Unknown,
     /// Message modifié ou signature fausse.
     Invalid,
+    /// Certificat qui n'est pas prévu pour signer du courrier.
+    Purpose,
+}
+
+/// Que vaut l'autorité qui a délivré un certificat S/MIME.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Authority {
+    /// Sans objet (OpenPGP), ou liste du système indisponible.
+    #[default]
+    Unchecked,
+    /// Reconnue par le système.
+    Recognized,
+    /// Reconnue, mais elle n'a pas dit si le certificat est révoqué.
+    Unreachable,
+    /// Inconnue du système : n'importe qui peut fabriquer un tel certificat.
+    Unknown,
+    /// Elle a annulé ce certificat.
+    Revoked,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -352,6 +380,8 @@ pub struct Seal {
     pub signer: Vec<String>,
     pub fingerprint: String,
     pub issuer: String,
+    #[serde(default)]
+    pub authority: Authority,
     /// Pourquoi le message n'a pas pu être ouvert.
     pub error: Option<String>,
 }
@@ -389,6 +419,8 @@ pub struct OwnKey {
 pub struct Possible {
     pub sign: bool,
     pub encrypt: bool,
+    /// Méthode qui servirait à chiffrer. Seul OpenPGP cache aussi l'objet.
+    pub scheme: Option<Scheme>,
     /// Destinataires sans clé connue.
     pub missing: Vec<String>,
 }
@@ -478,6 +510,8 @@ pub struct Query {
     pub tag: String,
     /// Expression régulière appliquée à l'expéditeur et à l'objet (comme Betterbird).
     pub regex: String,
+    /// Cherche aussi dans les messages chiffrés récents, déchiffrés ici le temps de les lire.
+    pub sealed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -623,6 +623,13 @@ pub fn header(name: &str, value: &str) -> Token {
     Token::Raw(format!("HEADER {name} {v}"))
 }
 
+/// Messages chiffrés en entier.
+pub fn sealed() -> Token {
+    Token::Raw(
+        "OR HEADER CONTENT-TYPE \"multipart/encrypted\" HEADER CONTENT-TYPE \"pkcs7-mime\"".into(),
+    )
+}
+
 /// Messages qui sont l'un de ceux-ci, ou qui y répondent.
 pub fn related(ids: &[String]) -> Vec<Token> {
     let mut keys: Vec<String> = vec![];

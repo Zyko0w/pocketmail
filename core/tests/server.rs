@@ -3,7 +3,7 @@
 
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, Ordering::SeqCst},
     },
     time::Duration,
@@ -131,6 +131,14 @@ struct Inbox {
     refuse: AtomicU32,
     /// Messages remis au serveur d'envoi.
     sent: AtomicU32,
+    /// Contenu du dernier message de la boîte, si ce n'est pas le message ordinaire.
+    mail: Mutex<Option<String>>,
+    /// Dernier message remis au serveur d'envoi, commandes comprises.
+    posted: Mutex<String>,
+    /// Drapeaux posés.
+    flags: Mutex<String>,
+    /// Refuse un expéditeur d'enveloppe vide.
+    strict: AtomicBool,
 }
 
 async fn imap(inbox: Arc<Inbox>) -> u16 {
@@ -187,16 +195,23 @@ async fn talk(s: TcpStream, inbox: Arc<Inbox>) {
                 .strip_prefix("UID ")
                 .and_then(|u| u.trim_end_matches(":*").parse().ok())
                 .map_or(last, |n: u32| n.min(last));
-            let found: Vec<String> = (from..=last).map(|u| u.to_string()).collect();
+            let mut found: Vec<String> = (from..=last).map(|u| u.to_string()).collect();
+            // Le serveur ne lit pas dans un message chiffré, mais sait lesquels le sont.
+            if q.contains("TEXT ") {
+                found.clear();
+            } else if q.contains("multipart/encrypted") {
+                found = vec![last.to_string()];
+            }
             out = format!("* SEARCH {}\r\n", found.join(" "));
         } else if let Some(q) = rest.strip_prefix("UID FETCH ") {
             let (set, what) = q.split_once(' ').unwrap();
             for part in set.split(',') {
                 let (a, b) = part.split_once(':').unwrap_or((part, part));
                 for uid in a.parse::<u32>().unwrap()..=b.parse().unwrap() {
-                    let mail = format!(
+                    let own = inbox.mail.lock().unwrap().clone().filter(|_| uid == last);
+                    let mail = own.unwrap_or_else(|| format!(
                         "From: zoe@x.fr\r\nSubject: n{uid}\r\nMessage-ID: <{uid}@x>\r\n\r\nSalut\r\n"
-                    );
+                    ));
                     let name = if what.contains("HEADER.FIELDS") {
                         "BODY[HEADER.FIELDS (FROM)]"
                     } else {
@@ -210,6 +225,8 @@ async fn talk(s: TcpStream, inbox: Arc<Inbox>) {
             }
         } else if rest.starts_with("UID STORE") && inbox.cut.swap(false, SeqCst) {
             return;
+        } else if rest.starts_with("UID STORE") {
+            inbox.flags.lock().unwrap().push_str(rest);
         } else if rest.starts_with("APPEND") {
             // Copie dans Envoyés : refusée, sans importance ici.
             let _ = s.write_all(format!("{tag} NO non\r\n").as_bytes()).await;
@@ -241,7 +258,14 @@ async fn smtp(inbox: Arc<Inbox>) -> u16 {
                     if s.read_line(&mut line).await.unwrap_or(0) == 0 {
                         return;
                     }
+                    if line.starts_with("MAIL FROM") {
+                        inbox.posted.lock().unwrap().clear();
+                    }
+                    inbox.posted.lock().unwrap().push_str(&line);
                     let answer: &[u8] = match line.trim_end() {
+                        l if l.starts_with("MAIL FROM:<>") && inbox.strict.load(SeqCst) => {
+                            b"550 expediteur refuse\r\n"
+                        }
                         "." if data => {
                             data = false;
                             inbox.sent.fetch_add(1, SeqCst);
@@ -452,4 +476,115 @@ async fn a_network_failure_does_not_forward_twice() {
     let new = s.arrivals(&inbox_source(), start).await.unwrap();
     assert_eq!((new.rows.len(), new.problems.len()), (1, 0));
     assert_eq!(inbox.sent.load(SeqCst), 1, "transféré deux fois");
+}
+
+fn newest() -> MsgRef {
+    MsgRef {
+        account: "a".into(),
+        folder: "INBOX".into(),
+        uid: 3,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reading_is_confirmed_only_when_asked_and_accepted() {
+    let inbox = Arc::new(Inbox::default());
+    inbox.validity.store(1, SeqCst);
+    inbox.last.store(3, SeqCst);
+    let mail = |more: &str| {
+        Some(format!(
+            "From: zoe@x.fr\r\nTo: a@x.fr\r\nSubject: Devis\r\nMessage-ID: <3@x>\r\n{more}\r\nSalut\r\n"
+        ))
+    };
+    // Aucune demande, demande pour plusieurs personnes, ou expéditeur usurpé : rien à proposer.
+    for more in [
+        "",
+        "Disposition-Notification-To: zoe@x.fr, eve@x.fr\r\n",
+        "Authentication-Results: mx; dmarc=fail\r\nDisposition-Notification-To: zoe@x.fr\r\n",
+    ] {
+        *inbox.mail.lock().unwrap() = mail(more);
+        let (s, _dir) = open(&inbox, serde_json::json!([])).await;
+        let view = s.message(&newest(), false).await.unwrap();
+        assert_eq!(view.receipt, None, "{more}");
+        assert!(s.answer_receipt(&newest(), true).await.is_err());
+    }
+    *inbox.mail.lock().unwrap() = mail("Disposition-Notification-To: Zoé <zoe@x.fr>\r\n");
+    let (s, _dir) = open(&inbox, serde_json::json!([])).await;
+    let view = s.message(&newest(), false).await.unwrap();
+    assert_eq!(view.receipt.as_deref(), Some("zoe@x.fr"));
+    // Lire ne suffit pas à répondre.
+    assert_eq!(inbox.sent.load(SeqCst), 0);
+    s.answer_receipt(&newest(), true).await.unwrap();
+    assert_eq!(inbox.sent.load(SeqCst), 1);
+    let posted = inbox.posted.lock().unwrap().clone();
+    for part in [
+        "MAIL FROM:<>",
+        "RCPT TO:<zoe@x.fr>",
+        "disposition-notification",
+        "Final-Recipient: rfc822;a@x.fr",
+        "Original-Message-ID: <3@x>",
+        "Disposition: manual-action/MDN-sent-manually; displayed",
+    ] {
+        assert!(posted.contains(part), "{part} absent de :\n{posted}");
+    }
+    assert!(inbox.flags.lock().unwrap().contains("$MDNSent"));
+    let view = s.message(&newest(), false).await.unwrap();
+    assert_eq!(view.receipt, None);
+
+    // Fournisseur qui refuse l'expéditeur vide : second essai avec notre adresse.
+    inbox.strict.store(true, SeqCst);
+    let (s, _dir) = open(&inbox, serde_json::json!([])).await;
+    s.answer_receipt(&newest(), true).await.unwrap();
+    assert!(inbox.posted.lock().unwrap().contains("MAIL FROM:<a@x.fr>"));
+    // Refuser n'envoie rien.
+    let (s, _dir) = open(&inbox, serde_json::json!([])).await;
+    s.answer_receipt(&newest(), false).await.unwrap();
+    assert_eq!(inbox.sent.load(SeqCst), 2);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn encrypted_mail_is_searched_here() {
+    use pocketmail_core::crypto::{self, Lock, pgp};
+    let inbox = Arc::new(Inbox::default());
+    inbox.validity.store(1, SeqCst);
+    inbox.last.store(3, SeqCst);
+    let (s, _dir) = open(&inbox, serde_json::json!([])).await;
+    s.create_key("a@x.fr").unwrap();
+    let ours = s.export_own_key("a@x.fr", Scheme::Pgp, None).unwrap();
+    let zoe = pgp::secret(&pgp::generate("Zoé", "zoe@x.fr").unwrap()).unwrap();
+    let lock = Lock::Pgp {
+        me: &zoe,
+        to: vec![pgp::public(&ours).unwrap()],
+    };
+    let plain = "From: zoe@x.fr\r\nTo: a@x.fr\r\nSubject: Projet Hibou\r\nMessage-ID: <3@x>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nLe Trésor est à la cave\r\n";
+    let sealed = crypto::protect(plain.as_bytes(), Protect::Encrypt, &lock, "abc").unwrap();
+    *inbox.mail.lock().unwrap() = Some(String::from_utf8(sealed).unwrap());
+
+    let find = async |q: Query| -> Vec<Row> {
+        let page = s.list(vec![inbox_source()], None, q, 20).await.unwrap();
+        assert!(page.errors.is_empty(), "{:?}", page.errors);
+        page.rows
+    };
+    let text = |t: &str, sealed| Query {
+        text: t.into(),
+        sealed,
+        ..Query::default()
+    };
+    // Le mode IA ne demande jamais cette recherche : elle trahirait le contenu.
+    assert!(find(text("trésor", false)).await.is_empty());
+    for words in ["trésor", "CAVE hibou", "zoe"] {
+        let rows = find(text(words, true)).await;
+        assert_eq!(rows.len(), 1, "{words}");
+        // L'objet déchiffré ne sort pas dans la liste, qui est aussi écrite sur le disque.
+        assert_eq!((rows[0].uid, rows[0].subject.as_str()), (3, "..."));
+    }
+    assert!(find(text("trésor grenier", true)).await.is_empty());
+    let subject = Query {
+        subject: "hibou".into(),
+        sealed: true,
+        ..Query::default()
+    };
+    assert!(find(subject).await.iter().any(|r| r.uid == 3));
+    let view = s.message(&newest(), false).await.unwrap();
+    assert_eq!(view.row.subject, "Projet Hibou");
 }

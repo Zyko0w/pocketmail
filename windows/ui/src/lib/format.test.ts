@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import type { MessageView, Row } from './api'
-import { googleEvent, instant, inviteDates, moments, parsePeople, parseSearch, remaining, replyDraft, threads, signatureOf, validEmail } from './format'
+import type { MessageView, Row, Seal } from './api'
+import { googleEvent, instant, inviteDates, moments, parsePeople, parseSearch, remaining, replyDraft, sealWords, sortRows, threads, signatureOf, validEmail } from './format'
 
 const row = (uid: number, messageId: string, references: string[] = []): Row => ({
   account: 'a', folder: 'INBOX', uid, messageId, references, from: { name: 'Zoé', email: 'zoe@x.fr' }, to: [], cc: [],
-  subject: 'Devis', date: 0, size: 0, hasAttachments: false, isList: false, seen: false, flagged: false, answered: false, draft: false, tags: []
+  subject: 'Devis', date: 0, size: 0, hasAttachments: false, isList: false, seen: false, flagged: false, answered: false, draft: false, receiptSent: false, tags: []
 })
 const view = (over: Partial<MessageView> = {}): MessageView => ({
   ...row(1, 'm1', ['m0']), to: [{ name: '', email: 'Moi@x.fr' }, { name: 'Léo', email: 'leo@x.fr' }], replyTo: [], html: null,
-  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, bcc: [], lookalike: null, security: null, invite: null, ...over
+  text: '<b>salut</b>', attachments: [{ part: '2', name: 'a.pdf', mime: 'application/pdf', size: 1, inline: false }], blockedImages: 0, unsubscribe: null, dmarc: null, bcc: [], lookalike: null, security: null, invite: null, receipt: null, ...over
 })
 
 describe('suite de la liste', () => {
@@ -68,13 +68,40 @@ describe('dates proposées', () => {
   })
 })
 
+describe('signatures', () => {
+  const words = (trust: Seal['trust'], authority: Seal['authority'], error: string | null = null): ReturnType<typeof sealWords> =>
+    sealWords({ scheme: 'smime', encrypted: false, trust, signer: [], fingerprint: '', issuer: 'Autorité X', authority, error })
+  it('distingue une autorité reconnue d’une inconnue', () => {
+    expect(words('new', 'recognized')).toMatchObject({ bad: false, accept: false })
+    expect(words('new', 'unknown')).toMatchObject({ bad: true, accept: true })
+    expect(words('new', 'unknown').text).toContain('Autorité X')
+    expect(words('changed', 'recognized')).toMatchObject({ bad: false, accept: true })
+    expect(words('changed', 'unknown')).toMatchObject({ bad: true, accept: true })
+  })
+  it('n’adoucit jamais une mauvaise signature', () => {
+    for (const trust of ['invalid', 'mismatch', 'expired', 'purpose'] as const) expect(words(trust, 'recognized')).toMatchObject({ bad: true, accept: false })
+    expect(words('expired', 'revoked').text).toContain('annulé')
+    expect(words('verified', 'recognized', 'Illisible.')).toEqual({ text: 'Illisible.', bad: true, accept: false })
+  })
+})
+
+describe('tri', () => {
+  const r = (uid: number, name: string, subject: string, bytes = 0): Row => ({ ...view(), uid, from: { name, email: '' }, subject, date: uid, size: bytes })
+  const rows = [r(3, 'Zoé', 'Re: devis', 5), r(2, 'Éric', 'Congés', 9), r(1, 'alain', 'Devis', 1)]
+  const uids = (...a: Parameters<typeof sortRows>): number[] => sortRows(...a).map((x) => x.uid)
+  it('ignore accents, majuscules et « Re: »', () => {
+    expect([uids(rows, 'who'), uids(rows, 'subject'), uids(rows, 'size'), uids(rows, 'oldest')]).toEqual([[1, 2, 3], [2, 3, 1], [2, 3, 1], [1, 2, 3]])
+    expect(sortRows(rows, 'date')).toBe(rows)
+  })
+})
+
 describe('réponses', () => {
   it('répond à tous sans s’inclure', () => {
     const d = replyDraft(view(), 'all', ['moi@x.fr'], '')
     expect([d.to.map((p) => p.email), d.cc.map((p) => p.email), d.references]).toEqual([['zoe@x.fr'], ['leo@x.fr'], ['m0', 'm1']])
   })
   it('garde le chiffrement en répondant à un message chiffré', () => {
-    const seal = { scheme: 'pgp' as const, encrypted: true, trust: 'known' as const, signer: [], fingerprint: '', issuer: '', error: null }
+    const seal = { scheme: 'pgp' as const, encrypted: true, trust: 'known' as const, signer: [], fingerprint: '', issuer: '', authority: 'unchecked' as const, error: null }
     expect((['reply', 'all', 'forward'] as const).map((k) => replyDraft(view({ security: seal }), k, ['moi@x.fr'], '').protect)).toEqual(['encrypt', 'encrypt', 'encrypt'])
     expect(replyDraft(view(), 'reply', ['moi@x.fr'], '').protect).toBe('none')
   })

@@ -10,7 +10,7 @@ const account = (id: string, email: string, label: string, color: string): Accou
 const accounts = [account('a', 'camille@gmail.com', 'Perso', '#2f6af5'), account('b', 'c.martin@studio-nord.fr', 'Studio Nord', '#e59a2f')]
 const settings: Settings = {
   theme: (new URLSearchParams(location.search).get('theme') ?? 'dark') as Settings['theme'], density: 'comfortable', layout: 'columns', threads: true,
-  remoteImages: false, trustedSenders: [], markReadSecs: 1, undoSendSecs: 10, notifications: true, saveBattery: false, closeToTray: true, googleClientId: '', microsoftClientId: '',
+  remoteImages: false, checkRevocation: false, trustedSenders: [], markReadSecs: 1, undoSendSecs: 10, notifications: true, saveBattery: false, closeToTray: true, googleClientId: '', microsoftClientId: '',
   mcp: { enabled: true, organize: true, send: 'drafts', hiddenAccounts: [] },
   tags: [['$label1', 'Important', '#e5484d'], ['$label2', 'Travail', '#e08a1e'], ['$label3', 'Personnel', '#1f9d61'], ['$label4', 'À faire', '#2b8fd0'], ['$label5', 'Plus tard', '#b04fd1']].map(([id, name, color]) => ({ id, name, color }) as Tag),
   templates: [{ id: 't', name: 'Accusé de réception', subject: 'Bien reçu', html: '<p>Bonjour,</p><p>Bien reçu, je reviens vers vous.</p>' }],
@@ -32,7 +32,7 @@ const rows: Row[] = Array.from({ length: 240 }, (_, i) => {
   return {
     account: a, folder: 'INBOX', uid: n, from: { name, email }, to: [{ name: 'Camille Martin', email: accounts.find((x) => x.id === a)?.email ?? '' }], cc: [],
     subject: i < lines.length ? subject : `${subject} (${n})`, date: Date.now() / 1000 - i * 5200, size: 18_000, messageId: `m${i}`, references: i === 0 ? ['m2'] : [],
-    hasAttachments: i % 4 === 0, isList: i % 8 === 6, seen: i > 4 && i % 7 !== 0, flagged: i === 4, answered: i === 7, draft: false, tags: i === 0 ? ['$label2'] : i === 7 ? ['$label3'] : []
+    hasAttachments: i % 4 === 0, isList: i % 8 === 6, seen: i > 4 && i % 7 !== 0, flagged: i === 4, answered: i === 7, draft: false, receiptSent: false, tags: i === 0 ? ['$label2'] : i === 7 ? ['$label3'] : []
   }
 })
 const html = `<p>Bonjour Camille,</p><p>Voici la <b>nouvelle version</b> des maquettes. J’ai simplifié l’en-tête et réduit le nombre d’étapes de l’inscription.</p><ul><li>Accueil : une seule action principale</li><li>Tarifs : trois offres au lieu de cinq</li></ul><p>Tu peux tout voir ici : <a href="https://exemple.fr/maquettes">exemple.fr/maquettes</a></p><p>À demain,<br>Inès</p>`
@@ -54,7 +54,7 @@ export function installDemo (): void {
       const bank = r.from.name === 'Banque'
       return { ...r, replyTo: [], html: bank ? '<p>Cliquez : <a href="https://voleur.example/x">www.banque.fr</a></p>' : html, text: '', blockedImages: r.isList ? 3 : 0, unsubscribe: r.isList ? { url: 'https://lettre.design/x', mailto: null, oneClick: true } : null, dmarc: bank ? 'fail' : 'pass', bcc: [], lookalike: r.from.name === 'Maman' ? 'maman.martin@free.fr' : null,
         invite: r.from.name === 'Inès Caron' ? { title: 'Point maquettes', start: { local: '2026-12-28T10:00:00', zone: 'Europe/Paris' }, end: { local: '2026-12-28T11:00:00', zone: 'Europe/Paris' }, place: 'Salle 2', organizer: 'Inès Caron', cancelled: false, repeats: false, part: '4' } : null,
-        security: r.from.name === 'Léa Robin' ? { scheme: 'pgp', encrypted: true, trust: 'known', signer: [r.from.email], fingerprint: 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678', issuer: 'Léa Robin', error: null } : r.from.name === 'Hugo Petit' ? { scheme: 'smime', encrypted: false, trust: 'changed', signer: [r.from.email], fingerprint: '99', issuer: 'Autorité', error: null } : null,
+        security: r.from.name === 'Léa Robin' ? { scheme: 'pgp', encrypted: true, trust: 'known', signer: [r.from.email], fingerprint: 'A1B2C3D4E5F60718293A4B5C6D7E8F9012345678', issuer: 'Léa Robin', authority: 'unchecked', error: null } : r.from.name === 'Hugo Petit' ? { scheme: 'smime', encrypted: false, trust: 'changed', signer: [r.from.email], fingerprint: '99', issuer: 'Autorité', authority: 'recognized', error: null } : null, receipt: r.from.name === 'Hugo Petit' ? r.from.email : null,
         attachments: r.hasAttachments ? [{ part: '2', name: 'maquettes-v3.pdf', mime: 'application/pdf', size: 2_400_000, inline: false }, { part: '3', name: 'capture.png', mime: 'image/png', size: 40_000, inline: false }] : [] }
     },
     mark: ({ messages, flag, on }: { messages: MsgRef[], flag: string, on: boolean }) => { for (const m of messages) { const r = rows.find(is(m)); if (r && flag === 'seen') r.seen = on; if (r && flag === 'flagged') r.flagged = on } },

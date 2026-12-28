@@ -77,10 +77,17 @@ class Host(private val context: Context, private val vault: Secrets = Vault(cont
             "delete" -> vault.delete(a)
             "open" -> context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             "event" -> onEvent(a)
+            "roots" -> return roots()
         }
         return null
     }
 }
+
+/** Autorités de certification du téléphone, une par ligne en base64. Celles que l'utilisateur a retirées n'y sont pas. */
+fun roots(name: String = "AndroidCAStore"): String? = runCatching {
+    val store = KeyStore.getInstance(name).apply { load(null) }
+    store.aliases().asSequence().mapNotNull { store.getCertificate(it) }.joinToString("\n") { java.util.Base64.getEncoder().encodeToString(it.encoded) }
+}.getOrNull()
 
 interface Secrets {
     fun get(name: String): String?

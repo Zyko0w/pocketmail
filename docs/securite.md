@@ -30,6 +30,8 @@ WebView2 tourne en navigation privée. Windows peut toutefois écrire de la mém
 - **Désabonnement direct** : HTTPS seulement, sans redirection, jamais vers une adresse du réseau local.
 - **Pièces jointes** : nom neutralisé et marque « provenant d'Internet », pour que SmartScreen et Office s'en méfient. Seuls les documents courants s'ouvrent directement ; un programme doit d'abord être enregistré.
 - **Messages chiffrés** : ouverts en mémoire seulement ; la réserve locale garde leur version chiffrée. Images distantes jamais chargées d'office, et jamais avec S/MIME, faute de contrôle d'intégrité. Seuls les messages chiffrés en entier sont ouverts.
+- **Certificats S/MIME** : l'autorité est contrôlée par le système, ainsi que l'usage (courrier) et les dates. Un certificat d'autorité inconnue n'est jamais retenu sans votre accord. Demander s'il a été annulé est au choix, car l'autorité l'apprend.
+- **Confirmations de lecture** : jamais envoyées d'elles-mêmes, et proposées seulement si la réponse part à une seule adresse.
 - **Mises à jour** : cherchées sur GitHub au démarrage (désactivable), installées après accord. Windows vérifie leur signature, Android que la clé n'a pas changé.
 - **Export** : Argon2id (64 Mio) et XChaCha20-Poly1305. Les jetons Google et Microsoft n'y figurent pas.
 - **OAuth** : navigateur du système, PKCE et `state`, retour sur `localhost`.

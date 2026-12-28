@@ -67,7 +67,37 @@ fun query(text: String, filter: String, tags: List<Tag> = emptyList()): Query {
         }
         null
     }.toList()
-    return q.copy(text = words.joinToString(" "))
+    val all = words.joinToString(" ")
+    // Le serveur ne peut pas lire les messages chiffrés : la recherche s'y fait sur le téléphone.
+    return q.copy(text = all, sealed = all.isNotBlank() || q.subject.isNotBlank())
+}
+
+private val SEALS = mapOf(
+    "verified" to ("Signature vérifiée. Vous avez contrôlé la clé de cet expéditeur." to false),
+    "known" to ("Signature valable, avec la même clé que d’habitude." to false),
+    "new" to ("Signature valable. C’est la première fois que cette clé est vue pour cette adresse." to false),
+    "changed" to ("Cet expéditeur utilise une nouvelle clé. Demandez-lui de vive voix si c’est normal : un imposteur ferait pareil." to true),
+    "expired" to ("Signature faite avec une clé expirée, révoquée ou pas encore valable." to true),
+    "mismatch" to ("Signé par quelqu’un d’autre que l’expéditeur affiché." to true),
+    "unknown" to ("Signé, mais vous n’avez pas la clé pour vérifier." to false),
+    "invalid" to ("Signature fausse : ce message a été modifié en route, ou son expéditeur est faux." to true),
+    "purpose" to ("Signé avec un certificat qui n’est pas prévu pour le courrier." to true),
+)
+
+/** Ce que vaut la signature, s'il faut s'en méfier, et si l'on peut accepter la clé présentée. */
+data class SealWords(val text: String, val bad: Boolean, val accept: Boolean = false)
+
+fun sealWords(s: Seal): SealWords {
+    if (s.error != null) return SealWords(s.error, true)
+    val (text, bad) = SEALS[s.trust] ?: ("" to false)
+    val by = if (s.issuer.isBlank()) "" else " (${s.issuer})"
+    return when {
+        s.authority == "revoked" -> SealWords("Certificat annulé par l’autorité qui l’a délivré$by. Ne vous fiez pas à ce message.", true)
+        s.authority == "unknown" && s.trust == "new" -> SealWords("Signature valable, mais certificat délivré par une autorité inconnue$by : n’importe qui a pu le fabriquer. Contrôlez-le avec l’expéditeur avant de l’accepter.", true, accept = true)
+        s.authority == "recognized" && s.trust == "new" -> SealWords("Signature valable. Certificat délivré par une autorité reconnue$by.", false)
+        s.authority == "recognized" && s.trust == "changed" -> SealWords("Cet expéditeur a un nouveau certificat, délivré par une autorité reconnue$by. C’est courant quand l’ancien arrive à son terme.", false, accept = true)
+        else -> SealWords(text, bad, accept = s.trust == "changed")
+    }
 }
 
 /** Regroupe les messages d'une conversation (Message-ID et References), sans changer l'ordre. */

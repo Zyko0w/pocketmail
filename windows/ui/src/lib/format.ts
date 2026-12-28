@@ -1,4 +1,4 @@
-import type { Account, Cursor, Draft, Invite, MessageView, Page, Person, Query, Row, Tag, When } from './api'
+import type { Account, Cursor, Draft, Invite, MessageView, Page, Person, Query, Row, Seal, Tag, Trust, When } from './api'
 
 const time = new Intl.DateTimeFormat('fr', { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('fr', { day: 'numeric', month: 'short' })
@@ -71,6 +71,53 @@ export function parseSearch (input: string, tags: Tag[] = []): Query {
   return q
 }
 
+export type Sort = 'date' | 'oldest' | 'who' | 'subject' | 'size'
+const order = new Intl.Collator('fr', { sensitivity: 'base', numeric: true })
+/** « Re: Devis » se range à « Devis ». */
+const bare = (s: string): string => s.replace(/^(?:\s*(?:re|tr|fwd?|aw)\s*:)+\s*/i, '').trim()
+
+/** Trie les messages chargés ; à égalité, du plus récent au plus ancien. `sent` : trie par destinataire. */
+export function sortRows (rows: Row[], sort: Sort, sent = false): Row[] {
+  if (sort === 'date') return rows
+  const name = (r: Row): string => who((sent ? r.to[0] : r.from) ?? { name: '', email: '' })
+  const by: Record<Exclude<Sort, 'date'>, (a: Row, b: Row) => number> = {
+    oldest: (a, b) => a.date - b.date,
+    who: (a, b) => order.compare(name(a), name(b)),
+    subject: (a, b) => order.compare(bare(a.subject), bare(b.subject)),
+    size: (a, b) => b.size - a.size
+  }
+  return rows.toSorted((a, b) => by[sort](a, b) || b.date - a.date)
+}
+
+const SEALS: Record<Trust, [text: string, bad: boolean]> = {
+  none: ['', false],
+  verified: ['Signature vérifiée. Vous avez contrôlé la clé de cet expéditeur.', false],
+  known: ['Signature valable, avec la même clé que d’habitude.', false],
+  new: ['Signature valable. C’est la première fois que cette clé est vue pour cette adresse.', false],
+  changed: ['Cet expéditeur utilise une nouvelle clé. Demandez-lui de vive voix si c’est normal : un imposteur ferait pareil.', true],
+  expired: ['Signature faite avec une clé expirée, révoquée ou pas encore valable.', true],
+  mismatch: ['Signé par quelqu’un d’autre que l’expéditeur affiché.', true],
+  unknown: ['Signé, mais vous n’avez pas la clé pour vérifier.', false],
+  invalid: ['Signature fausse : ce message a été modifié en route, ou son expéditeur est faux.', true],
+  purpose: ['Signé avec un certificat qui n’est pas prévu pour le courrier.', true]
+}
+
+/** Ce que vaut la signature, s'il faut s'en méfier, et si l'on peut accepter la clé présentée. */
+export function sealWords (s: Seal): { text: string, bad: boolean, accept: boolean } {
+  if (s.error) return { text: s.error, bad: true, accept: false }
+  const [text, bad] = SEALS[s.trust]
+  const accept = s.trust === 'changed'
+  const by = s.issuer ? ` (${s.issuer})` : ''
+  const silent = s.authority === 'unreachable' ? ' Cette autorité n’a pas répondu : impossible de savoir si le certificat est annulé.' : ''
+  if (s.authority === 'revoked') return { text: `Certificat annulé par l’autorité qui l’a délivré${by}. Ne vous fiez pas à ce message.`, bad: true, accept: false }
+  if (s.authority === 'unknown' && s.trust === 'new') return { text: `Signature valable, mais certificat délivré par une autorité inconnue${by} : n’importe qui a pu le fabriquer. Contrôlez-le avec l’expéditeur avant de l’accepter.`, bad: true, accept: true }
+  if (s.authority === 'recognized' || s.authority === 'unreachable') {
+    if (s.trust === 'new') return { text: `Signature valable. Certificat délivré par une autorité reconnue${by}.${silent}`, bad: false, accept }
+    if (s.trust === 'changed') return { text: `Cet expéditeur a un nouveau certificat, délivré par une autorité reconnue${by}. C’est courant quand l’ancien arrive à son terme.${silent}`, bad: false, accept }
+  }
+  return { text: text + silent, bad, accept }
+}
+
 /** Dates proposées pour « me le rappeler » et l'envoi programmé, toujours à venir. */
 export function moments (now = new Date()): { name: string, at: Date }[] {
   const on = (days: number, hour: number): Date => new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, hour)
@@ -125,7 +172,7 @@ export const escapeHtml = (s: string): string =>
   s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] ?? c)
 
 export const emptyDraft = (account: string, from: string): Draft => ({
-  account, from, to: [], cc: [], bcc: [], subject: '', html: '', inReplyTo: null, references: [], forwarded: [], replied: null, draft: null, protect: 'none'
+  account, from, to: [], cc: [], bcc: [], subject: '', html: '', inReplyTo: null, references: [], forwarded: [], replied: null, draft: null, protect: 'none', receipt: false
 })
 
 const prefixed = (prefix: string, subject: string): string =>

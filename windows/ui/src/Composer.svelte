@@ -22,7 +22,7 @@
   const inputs: (ReturnType<typeof PeopleInput> | undefined)[] = $state([])
   let timer: ReturnType<typeof setTimeout> | undefined
   let saving: Promise<boolean> | null = null
-  let can = $state.raw<Possible>({ sign: false, encrypt: false, missing: [] })
+  let can = $state.raw<Possible>({ sign: false, encrypt: false, scheme: null, missing: [] })
   let picker = $state<'text' | 'back' | null>(null)
   let imageInput: HTMLInputElement | undefined = $state()
   let wrote = initial.draft.html
@@ -265,7 +265,7 @@
     {#if draft.protect !== 'none'}
       <div class={['shield', draft.protect === 'encrypt' && !can.encrypt && 'bad']} role="status"><Icon name={draft.protect === 'encrypt' ? 'lock' : 'seal'} size={14} />
         {#if draft.protect === 'sign'}Signé : le destinataire pourra vérifier que ce message vient de vous.
-        {:else if can.encrypt || !can.missing.length}Chiffré et signé. L’objet et les adresses restent lisibles.
+        {:else if can.encrypt || !can.missing.length}Chiffré et signé. {can.scheme === 'smime' ? 'L’objet et les adresses restent lisibles.' : 'L’objet aussi est chiffré ; les adresses restent lisibles.'}
         {:else}Pas de clé pour {can.missing.join(', ')}.{/if}</div>
     {/if}
     <div class="line"><label for="subject">Objet</label><input id="subject" autocomplete="off" bind:value={draft.subject} /></div>
@@ -292,6 +292,7 @@
     <button type="button" class="icon-btn" title="Joindre un fichier" aria-label="Joindre un fichier" onclick={pick}><Icon name="paperclip" /></button>
     <button type="button" class={['icon-btn', draft.protect === 'encrypt' && 'on']} title={can.sign && can.missing.length ? `Chiffrer (pas de clé pour ${can.missing.join(', ')})` : 'Chiffrer'} aria-label="Chiffrer" aria-pressed={draft.protect === 'encrypt'} onclick={() => toggle('encrypt')}><Icon name={draft.protect === 'encrypt' ? 'lock' : 'lockOpen'} /></button>
     <button type="button" class={['icon-btn', draft.protect === 'sign' && 'on']} title="Signer" aria-label="Signer" aria-pressed={draft.protect === 'sign'} onclick={() => toggle('sign')}><Icon name="seal" /></button>
+    <button type="button" class={['icon-btn', draft.receipt && 'on']} title="Demander une confirmation de lecture" aria-label="Demander une confirmation de lecture" aria-pressed={draft.receipt} onclick={() => { draft.receipt = !draft.receipt; touch() }}><Icon name="checks" /></button>
     <span class="sep"></span>
     {#each TOOLS as [icon, name, run] (icon)}
       <button type="button" class="icon-btn" title={name} aria-label={name} onpointerdown={(e) => e.preventDefault()} onclick={run}><Icon name={icon} /></button>

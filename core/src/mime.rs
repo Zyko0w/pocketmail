@@ -55,11 +55,13 @@ fn references(m: &Message<'_>) -> Vec<String> {
     refs
 }
 
+/// Confirmation de lecture traitée (RFC 3503) : aucun logiciel ne la redemandera.
+pub const RECEIPT_SENT: &str = "$MDNSent";
+
 /// Mots-clés posés par d'autres logiciels, sans intérêt pour l'utilisateur.
 fn is_noise(tag: &str) -> bool {
     let t = tag.to_ascii_lowercase();
     [
-        "$mdnsent",
         "$forwarded",
         "forwarded",
         "nonjunk",
@@ -78,6 +80,7 @@ fn is_noise(tag: &str) -> bool {
 
 pub fn set_flags<'a>(row: &mut Row, flags: impl Iterator<Item = Flag<'a>>) {
     (row.seen, row.flagged, row.answered, row.draft) = (false, false, false, false);
+    row.receipt_sent = false;
     row.tags.clear();
     for f in flags {
         match f {
@@ -85,10 +88,22 @@ pub fn set_flags<'a>(row: &mut Row, flags: impl Iterator<Item = Flag<'a>>) {
             Flag::Flagged => row.flagged = true,
             Flag::Answered => row.answered = true,
             Flag::Draft => row.draft = true,
+            Flag::Custom(t) if t.eq_ignore_ascii_case(RECEIPT_SENT) => row.receipt_sent = true,
             Flag::Custom(t) if !is_noise(&t) => row.tags.push(t.into_owned()),
             _ => {}
         }
     }
+}
+
+/// Adresse à qui confirmer la lecture. Une demande pour plusieurs adresses est ignorée : personne
+/// d'autre que l'expéditeur n'a à savoir quand un message est lu.
+fn receipt(m: &Message<'_>) -> Option<String> {
+    let v = m.header_raw("Disposition-Notification-To")?;
+    let head = format!("To: {}\r\n\r\n", v.trim());
+    let m = MessageParser::default().parse_headers(head.as_bytes())?;
+    let mut to = people(m.to());
+    let one = to.pop().filter(|_| to.is_empty())?.email;
+    one.contains('@').then_some(one)
 }
 
 fn fill_headers(row: &mut Row, m: &Message<'_>) {
@@ -128,6 +143,7 @@ fn empty_row(source: &Source, uid: u32) -> Row {
         flagged: false,
         answered: false,
         draft: false,
+        receipt_sent: false,
         tags: vec![],
     }
 }
@@ -170,6 +186,8 @@ pub struct Loaded {
     pub security: Option<Seal>,
     #[serde(default)]
     invite: Option<Invite>,
+    #[serde(default)]
+    receipt: Option<String>,
     /// Présent si le message a été téléchargé en entier.
     #[serde(skip)]
     raw: Option<Vec<u8>>,
@@ -247,6 +265,7 @@ impl Loaded {
             lookalike: None,
             security: self.security.clone(),
             invite: self.invite.clone(),
+            receipt: self.receipt.clone(),
         }
     }
 
@@ -275,6 +294,7 @@ impl Loaded {
             dmarc: dmarc(headers),
             security: None,
             invite: None,
+            receipt: receipt(headers),
             raw: None,
         }
     }

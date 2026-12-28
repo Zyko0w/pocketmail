@@ -2,7 +2,7 @@
   import { SvelteSet } from 'svelte/reactivity'
   import Icon from './lib/Icon.svelte'
   import type { Row } from './lib/api'
-  import { key, shortDate, threads, who } from './lib/format'
+  import { key, shortDate, sortRows, threads, who, type Sort } from './lib/format'
   import { folderName, store, tagOf } from './lib/store.svelte'
 
   const expanded = new SvelteSet<string>()
@@ -17,7 +17,7 @@
 
   interface Line { row: Row, count: number, child: boolean, thread: string, unread: boolean }
   const lines = $derived.by((): Line[] => {
-    if (!store.settings?.threads || store.search) return store.rows.map((row) => ({ row, count: 1, child: false, thread: '', unread: !row.seen }))
+    if (!store.settings?.threads || store.search || store.sort !== 'date') return sortRows(store.rows, store.sort, outgoing).map((row) => ({ row, count: 1, child: false, thread: '', unread: !row.seen }))
     return threads(store.rows).flatMap((t) => {
       const [first, ...rest] = t.rows as [Row, ...Row[]]
       const open = expanded.has(t.id)
@@ -114,6 +114,10 @@
       ]
     }
   }
+  const SORTS = $derived<[Sort, string][]>([['date', 'Plus récents d’abord'], ['oldest', 'Plus anciens d’abord'], ['who', outgoing ? 'Destinataire' : 'Expéditeur'], ['subject', 'Objet'], ['size', 'Plus lourds d’abord']])
+  function sortMenu (e: MouseEvent): void {
+    store.menu = { x: e.clientX - 180, y: e.clientY + 12, items: SORTS.map(([id, name]) => ({ name, icon: store.sort === id ? 'check' as const : 'minus' as const, run: () => store.sortBy(id) })) }
+  }
   const allSeen = $derived(store.targets.every((r) => r.seen))
 </script>
 
@@ -122,6 +126,7 @@
     <h1 class="truncate">{store.title}</h1>
     {#if emptyable && store.rows.length}<button type="button" class="btn sm danger" onclick={() => store.empty(store.view, store.title)}>Vider</button>{/if}
     {#if readable}<button type="button" class="icon-btn" title="Tout marquer comme lu" aria-label="Tout marquer comme lu" onclick={() => store.readAll(store.view, store.title)}><Icon name="checks" /></button>{/if}
+    <button type="button" class={['icon-btn', store.sort !== 'date' && 'on']} title="Trier" aria-label="Trier" aria-haspopup="menu" onclick={sortMenu}><Icon name="arrowsDownUp" /></button>
     <button type="button" class="icon-btn" title="Actualiser (F5)" aria-label="Actualiser" onclick={() => store.refresh()}>
       <span class={['refresh', store.loading && 'spin']}><Icon name="arrowClockwise" /></span>
     </button>
@@ -165,6 +170,18 @@
   {/if}
   {#if store.listError}
     <p class="problem" role="alert"><Icon name="warning" /> <span class="selectable">{store.listError}</span></p>
+  {/if}
+
+  {#if wide && store.rows.length}
+    <div class="columns" role="group" aria-label="Trier par colonne">
+      {#each [['who', outgoing ? 'Destinataire' : 'Expéditeur'], ['subject', 'Objet'], ['size', 'Taille'], ['date', 'Date']] as const as [id, name] (id)}
+        {const on = $derived(store.sort === id || (id === 'date' && store.sort === 'oldest'))}
+        <button type="button" class={{ on }} aria-pressed={on} onclick={() => store.sortBy(id === 'date' && store.sort === 'date' ? 'oldest' : store.sort === id ? 'date' : id)}>{name}{#if on} <Icon name={store.sort === 'date' || store.sort === 'size' ? 'arrowDown' : 'arrowUp'} size={11} />{/if}</button>
+      {/each}
+    </div>
+  {/if}
+  {#if store.sort !== 'date' && store.next && !store.loading}
+    <p class="partial" role="status">Tri des {store.rows.length} messages les plus récents.</p>
   {/if}
 
   <div class="scroll" bind:this={box} bind:clientHeight={height} onscroll={(e) => { top = e.currentTarget.scrollTop }}>
@@ -235,6 +252,11 @@
   .bulk { display: flex; align-items: center; gap: 2px; flex: none; padding: 5px 8px 5px 18px; border-bottom: 1px solid var(--accent-line); background: var(--accent-soft); font-size: 13px; }
   .bulk b { margin-right: auto; font-weight: 600; }
   .problem { display: flex; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--danger-soft); color: var(--danger); font-size: 12.5px; white-space: pre-line; }
+  .columns { display: grid; grid-template-columns: 220px minmax(0, 1fr) auto 76px; gap: 8px; flex: none; padding: 0 12px 0 40px; border-bottom: 1px solid var(--border); }
+  .columns button { min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--text-dim); font-size: 12px; text-align: left; white-space: nowrap; cursor: pointer; }
+  .columns button:last-child { text-align: right; }
+  .columns button:hover, .columns .on { color: var(--text); }
+  .partial { flex: none; padding: 6px 18px; border-bottom: 1px solid var(--line); color: var(--text-dim); font-size: 12px; }
   .scroll { flex: 1; min-height: 0; overflow-y: auto; }
   .empty { display: grid; justify-items: center; gap: 12px; padding: 64px 0; color: var(--text-dim); }
   .empty:has(.ghost) { gap: 1px; padding: 0; }

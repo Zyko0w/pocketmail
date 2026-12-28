@@ -11,7 +11,7 @@ export interface Account {
 }
 export interface Settings {
   theme: 'system' | 'light' | 'dark', density: 'comfortable' | 'compact', layout: 'columns' | 'rows'
-  threads: boolean, remoteImages: boolean, trustedSenders: string[], markReadSecs: number, undoSendSecs: number
+  threads: boolean, remoteImages: boolean, checkRevocation: boolean, trustedSenders: string[], markReadSecs: number, undoSendSecs: number
   notifications: boolean, saveBattery: boolean, closeToTray: boolean, googleClientId: string, microsoftClientId: string
   mcp: { enabled: boolean, organize: boolean, send: 'off' | 'drafts' | 'send', hiddenAccounts: string[] }
   tags: Tag[], templates: Template[], favorites: Source[], watched: Source[]
@@ -27,11 +27,13 @@ export type Unsubscribed = { type: 'done' } | { type: 'open', url: string }
 export type Pending = { type: 'compose' } | { type: 'mailto', url: string } | { type: 'open', message: MsgRef } | { type: 'failed', draft: Draft, files: Picked[], message: string }
 export type Scheme = 'pgp' | 'smime'
 export type Protect = 'none' | 'sign' | 'encrypt'
-export type Trust = 'none' | 'verified' | 'known' | 'new' | 'changed' | 'expired' | 'mismatch' | 'unknown' | 'invalid'
-export interface Seal { scheme: Scheme, encrypted: boolean, trust: Trust, signer: string[], fingerprint: string, issuer: string, error: string | null }
+export type Trust = 'none' | 'verified' | 'known' | 'new' | 'changed' | 'expired' | 'mismatch' | 'unknown' | 'invalid' | 'purpose'
+/** Autorité d'un certificat S/MIME ; `unchecked` avec OpenPGP. */
+export type Authority = 'unchecked' | 'recognized' | 'unreachable' | 'unknown' | 'revoked'
+export interface Seal { scheme: Scheme, encrypted: boolean, trust: Trust, signer: string[], fingerprint: string, issuer: string, authority: Authority, error: string | null }
 export interface OwnKey { email: string, scheme: Scheme, fingerprint: string, issuer: string, expires: number | null }
 export interface ContactKey extends OwnKey { verified: boolean }
-export interface Possible { sign: boolean, encrypt: boolean, missing: string[] }
+export interface Possible { sign: boolean, encrypt: boolean, scheme: Scheme | null, missing: string[] }
 export type RuleField = 'from' | 'to' | 'cc' | 'subject' | 'body' | 'size' | 'attachment' | 'list'
 export type RuleOp = 'contains' | 'not_contains' | 'is' | 'starts_with' | 'ends_with' | 'regex' | 'above' | 'below'
 export type RuleAction = { type: 'move' | 'tag' | 'forward', value: string } | { type: 'mark_read' | 'flag' | 'archive' | 'trash' | 'junk' }
@@ -48,13 +50,15 @@ export interface MsgRef { account: string, folder: string, uid: number }
 export interface Source { account: string, folder: string }
 export interface Row extends MsgRef {
   from: Person, to: Person[], cc: Person[], subject: string, date: number, size: number, messageId: string, references: string[]
-  hasAttachments: boolean, isList: boolean, seen: boolean, flagged: boolean, answered: boolean, draft: boolean, tags: string[]
+  hasAttachments: boolean, isList: boolean, seen: boolean, flagged: boolean, answered: boolean, draft: boolean, receiptSent: boolean, tags: string[]
 }
 export interface Attachment { part: string, name: string, mime: string, size: number, inline: boolean }
 export interface MessageView extends Row {
   replyTo: Person[], html: string | null, text: string, attachments: Attachment[], blockedImages: number
   unsubscribe: { url: string | null, mailto: string | null, oneClick: boolean } | null, dmarc: string | null
   bcc: Person[], lookalike: string | null, security: Seal | null, invite: Invite | null
+  /** Adresse qui demande une confirmation de lecture. */
+  receipt: string | null
 }
 /** Date telle qu'écrite dans l'invitation ; sans fuseau, c'est l'heure du lecteur. */
 export interface When { local: string, zone: string | null }
@@ -62,6 +66,8 @@ export interface Invite { title: string, start: When, end: When | null, place: s
 export interface Query {
   text?: string, from?: string, to?: string, subject?: string, body?: string, since?: string, before?: string
   unread?: boolean, flagged?: boolean, attachments?: boolean, tag?: string, regex?: string
+  /** Cherche aussi dans les messages chiffrés, sur cet appareil. */
+  sealed?: boolean
 }
 export interface Cursor { source: Source, before: number }
 export interface Page { rows: Row[], next: Cursor[] | null, errors: { account: string, code: string, message: string }[] }
@@ -72,7 +78,7 @@ export interface Picked { id: string, name: string, size: number }
 export interface Forwarded { message: MsgRef, part: string, name: string, mime: string }
 export interface Draft {
   account: string, from: string, to: Person[], cc: Person[], bcc: Person[], subject: string, html: string
-  inReplyTo: string | null, references: string[], forwarded: Forwarded[], replied: MsgRef | null, draft: MsgRef | null, protect: Protect
+  inReplyTo: string | null, references: string[], forwarded: Forwarded[], replied: MsgRef | null, draft: MsgRef | null, protect: Protect, receipt: boolean
 }
 export interface Failure { code: string, message: string }
 export type MailEvent =
@@ -153,6 +159,7 @@ export const api = {
   removeOwnKey: (email: string, scheme: Scheme) => invoke('remove_own_key', { email, scheme }),
   importContactKey: () => invoke<string[]>('import_contact_key'),
   importAttachedKey: (message: MsgRef, part: string) => invoke<string[]>('import_attached_key', { message, part }),
+  answerReceipt: (message: MsgRef, send: boolean) => invoke('answer_receipt', { message, send }),
   acceptKey: (message: MsgRef) => invoke('accept_key', { message }),
   verifyContactKey: (email: string, scheme: Scheme, on: boolean) => invoke('verify_contact_key', { email, scheme, on }),
   removeContactKey: (email: string, scheme: Scheme) => invoke('remove_contact_key', { email, scheme }),
